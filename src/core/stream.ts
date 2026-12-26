@@ -3,7 +3,6 @@ import { errorMessage } from '../debug.js';
 import { readGraphics, horizontalLevels, tableRows } from './data.js';
 
 const CHART_API = 'window.TradingViewApi._activeChartWidgetWV.value()';
-const MODEL = `${CHART_API}._chartWidget.model()`;
 
 /**
  * Generic poll-and-diff loop.
@@ -81,6 +80,7 @@ export async function pollLoop(fetcher: () => Promise<object | null | undefined>
   } finally {
     process.off('SIGINT', cleanup);
     process.off('SIGTERM', cleanup);
+    signal?.removeEventListener('abort', cleanup);
     process.stderr.write(`[stream:${label}] stopped after ${((Date.now() - start) / 1000).toFixed(1)}s\n`);
   }
 }
@@ -98,8 +98,7 @@ async function fetchQuote() {
   return evaluate(`
     (function() {
       var chart = ${CHART_API};
-      var m = ${MODEL};
-      var bars = m.mainSeries().bars();
+      var bars = chart._chartWidget.model().mainSeries().bars();
       var last = bars.lastIndex();
       var v = bars.valueAt(last);
       if (!v) return null;
@@ -124,8 +123,7 @@ async function fetchLastBar() {
   return evaluate(`
     (function() {
       var chart = ${CHART_API};
-      var m = ${MODEL};
-      var bars = m.mainSeries().bars();
+      var bars = chart._chartWidget.model().mainSeries().bars();
       var last = bars.lastIndex();
       var v = bars.valueAt(last);
       if (!v) return null;
@@ -152,7 +150,6 @@ async function fetchValues() {
   return evaluate(`
     (function() {
       var chart = ${CHART_API};
-      var m = ${MODEL};
       var studies = chart.getAllStudies();
       var results = [];
       for (var i = 0; i < studies.length; i++) {

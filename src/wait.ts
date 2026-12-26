@@ -27,12 +27,16 @@ export async function waitFor<T>(
   const deadline = Date.now() + timeout;
   let value: T | undefined;
   for (;;) {
+    const remaining = deadline - Date.now();
     try {
-      value = await evaluate(expression);
+      value = evaluate === _evaluate
+        ? await _evaluate(expression, { timeoutMs: Math.max(500, remaining) })
+        : await evaluate(expression);
       if (value !== undefined && value !== null && done(value)) return { ok: true, value };
     } catch {}
-    if (Date.now() + interval > deadline) return { ok: false, value };
-    await new Promise(r => setTimeout(r, interval));
+    const left = deadline - Date.now();
+    if (left <= 0) return { ok: false, value };
+    await new Promise(r => setTimeout(r, Math.min(interval, left)));
   }
 }
 
@@ -81,7 +85,9 @@ export function symbolMatches(actual: string, expected: string): boolean {
 export function legendMatches({ legend, description, symbol }: Pick<ChartSnapshot, 'legend' | 'description' | 'symbol'>): boolean {
   if (!legend) return true;
   const shown = legend.toUpperCase();
-  return shown.includes(description.toUpperCase()) || shown.includes(symbol.toUpperCase().split(':').pop() ?? '');
+  const desc = (description ?? '').trim().toUpperCase();
+  const ticker = (symbol.toUpperCase().split(':').pop() ?? '').trim();
+  return (desc.length > 0 && shown.includes(desc)) || (ticker.length > 0 && shown.includes(ticker));
 }
 
 /** TradingView reports daily/weekly/monthly as "1D"/"1W"/"1M" but accepts "D"/"W"/"M". */

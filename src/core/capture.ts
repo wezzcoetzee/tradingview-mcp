@@ -1,6 +1,6 @@
 import { getClient, evaluate, evaluateAsync, KNOWN_PATHS } from '../connection.js';
 import { hiddenWindowNote } from './_page.js';
-import { writeFileSync, mkdirSync } from 'fs';
+import { writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -39,7 +39,7 @@ export function pickCaptureMethod(requested: CaptureMethod | undefined, region: 
 /** TradingView's own chart render (what "Copy chart image" uses): every pane with its legend and drawings. */
 const CLIENT_SNAPSHOT_PNG = `(async function() {
   var canvas = await ${KNOWN_PATHS.chartWidgetCollection}.clientSnapshot();
-  return canvas.toDataURL('image/png').split(',')[1];
+  return { data: canvas.toDataURL('image/png').split(',')[1], hidden: document.hidden };
 })()`;
 
 const REGION_SELECTORS: Partial<Record<CaptureRegion, string[]>> = {
@@ -47,17 +47,23 @@ const REGION_SELECTORS: Partial<Record<CaptureRegion, string[]>> = {
   strategy_tester: ['[data-name="backtesting"]', '[class*="strategyReport"]'],
 };
 
-/** Capture the window with CDP, clipped to the region when its element is found, else the full window. */
-async function cdpCapture(region: CaptureRegion): Promise<{ data: string; region: CaptureRegion }> {
+interface Bounds { x: number; y: number; width: number; height: number }
+
+async function probePageForCapture(region: CaptureRegion): Promise<{ hidden: boolean; bounds: Bounds | null }> {
   const selectors = REGION_SELECTORS[region];
-  const bounds = selectors && await evaluate(`
-    (function() {
-      var el = ${selectors.map(s => `document.querySelector(${JSON.stringify(s)})`).join(' || ')};
-      if (!el) return null;
-      var rect = el.getBoundingClientRect();
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-    })()
-  `);
+  const boundsExpr = selectors
+    ? `(function() {
+        var el = ${selectors.map(s => `document.querySelector(${JSON.stringify(s)})`).join(' || ')};
+        if (!el) return null;
+        var rect = el.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      })()`
+    : 'null';
+  return evaluate(`({ hidden: document.hidden, bounds: ${boundsExpr} })`);
+}
+
+/** Capture the window with CDP, clipped to the region when its element is found, else the full window. */
+async function cdpCapture(region: CaptureRegion, bounds: Bounds | null): Promise<{ data: string; region: CaptureRegion }> {
   const client = await getClient();
   const { data } = await client.Page.captureScreenshot({ format: 'png', ...(bounds && { clip: { ...bounds, scale: 1 } }) });
   return { data, region: bounds ? region : 'full' };
@@ -74,17 +80,29 @@ interface CaptureOptions {
 
 export async function captureScreenshot({ region = 'full', filename, method, inline }: CaptureOptions = {}) {
   const dir = screenshotDir();
-  mkdirSync(dir, { recursive: true });
   const filePath = join(dir, screenshotFilename(filename, region));
 
-  const hidden: boolean = await evaluate('document.hidden');
-  const used = pickCaptureMethod(method, region, hidden);
-  const shot = used === 'snapshot'
-    ? { data: await evaluateAsync(CLIENT_SNAPSHOT_PNG) as string, region: 'chart' as const }
-    : await cdpCapture(region);
+  let hidden: boolean;
+  let used: CaptureMethod;
+  let shot: { data: string; region: CaptureRegion };
+
+  if (method === 'snapshot') {
+    const snap = await evaluateAsync(CLIENT_SNAPSHOT_PNG) as { data: string; hidden: boolean };
+    hidden = snap.hidden;
+    used = 'snapshot';
+    shot = { data: snap.data, region: 'chart' };
+  } else {
+    const probe = await probePageForCapture(region);
+    hidden = probe.hidden;
+    used = pickCaptureMethod(method, region, hidden);
+    shot = used === 'snapshot'
+      ? { data: (await evaluateAsync(CLIENT_SNAPSHOT_PNG) as { data: string }).data, region: 'chart' }
+      : await cdpCapture(region, probe.bounds);
+  }
 
   const png = Buffer.from(shot.data, 'base64');
-  writeFileSync(filePath, png);
+  await mkdir(dir, { recursive: true });
+  await writeFile(filePath, png);
 
   return {
     success: true, method: used, file_path: filePath, region: shot.region,

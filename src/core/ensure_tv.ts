@@ -68,6 +68,16 @@ export type QuitResult = {
   error?: string;
 };
 
+async function waitUntilStopped(tvPath: string | null, maxMs: number, intervalMs = 150): Promise<boolean> {
+  const deadline = Date.now() + maxMs;
+  for (;;) {
+    if (!(await isCdpUp()) && !(await isTradingViewProcessRunning(tvPath))) return true;
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    await new Promise((r) => setTimeout(r, Math.min(intervalMs, left)));
+  }
+}
+
 export async function quitTradingView(opts: {
   /** If true, only quit when this MCP process launched TV. Default false (always quit). */
   only_if_agent_launched?: boolean;
@@ -93,7 +103,20 @@ export async function quitTradingView(opts: {
 
   debug('ensure_tv', `quitTradingView platform=${platform} force=${force} cdpWasUp=${cdpWasUp}`);
 
+  if (!cdpWasUp && !(await isTradingViewProcessRunning(tvPath))) {
+    agentLaunchedSession = false;
+    return {
+      success: true,
+      already_stopped: true,
+      method: platform === 'darwin' ? 'osascript+sigterm' : platform === 'win32' ? 'taskkill' : 'sigterm',
+      agent_launched_session: false,
+      cdp_down: true,
+      pids: killedPids,
+    };
+  }
+
   try {
+    let stopped = false;
     if (platform === 'darwin') {
       // Graceful app quit first (lets Electron flush state).
       try {
@@ -103,10 +126,10 @@ export async function quitTradingView(opts: {
       } catch {
         /* may not be running / AppleEvent fail */
       }
-      await new Promise((r) => setTimeout(r, 1200));
+      stopped = await waitUntilStopped(tvPath, 1200);
     }
 
-    if (platform === 'win32') {
+    if (!stopped && platform === 'win32') {
       try {
         await execFileAsync('taskkill', ['/IM', 'TradingView.exe'], {
           timeout: 10_000,
@@ -115,8 +138,8 @@ export async function quitTradingView(opts: {
       } catch {
         /* not running */
       }
-      await new Promise((r) => setTimeout(r, 800));
-      if (force) {
+      stopped = await waitUntilStopped(tvPath, 800);
+      if (!stopped && force) {
         try {
           await execFileAsync('taskkill', ['/F', '/IM', 'TradingView.exe'], {
             timeout: 10_000,
@@ -126,7 +149,7 @@ export async function quitTradingView(opts: {
           /* already gone */
         }
       }
-    } else {
+    } else if (!stopped) {
       // Unix: match exact binary path when known, else process name.
       const patterns = tvPath
         ? [tvPath]
@@ -157,9 +180,9 @@ export async function quitTradingView(opts: {
         }
       }
 
-      await new Promise((r) => setTimeout(r, 1200));
+      stopped = await waitUntilStopped(tvPath, 1200);
 
-      if (force) {
+      if (!stopped && force) {
         for (const pid of killedPids) {
           try {
             process.kill(pid, 0);
@@ -190,9 +213,9 @@ export async function quitTradingView(opts: {
       }
     }
 
-    await new Promise((r) => setTimeout(r, 500));
-    const stillUp = await isCdpUp();
-    const stillRunning = await isTradingViewProcessRunning(tvPath);
+    if (!stopped) stopped = await waitUntilStopped(tvPath, 500);
+    const stillUp = stopped ? false : await isCdpUp();
+    const stillRunning = stopped ? false : await isTradingViewProcessRunning(tvPath);
 
     if (!stillUp && !stillRunning) {
       agentLaunchedSession = false;

@@ -1,25 +1,52 @@
 #!/usr/bin/env bun
 
 /** Exit codes: 0 success, 1 error, 2 connection failure. JSON on stdout, errors on stderr. */
-import './commands/health.js';
-import './commands/chart.js';
-import './commands/data.js';
-import './commands/analysis.js';
-import './commands/history.js';
-import './commands/batch.js';
-import './commands/pine.js';
-import './commands/capture.js';
-import './commands/replay.js';
-import './commands/drawing.js';
-import './commands/alerts.js';
-import './commands/monitor.js';
-import './commands/watchlist.js';
-import './commands/layout.js';
-import './commands/indicator.js';
-import './commands/ui.js';
-import './commands/pane.js';
-import './commands/tab.js';
-import './commands/stream.js';
+const loadHealth = () => import('./commands/health.js');
+const loadChart = () => import('./commands/chart.js');
+const loadData = () => import('./commands/data.js');
+
+const COMMAND_MODULES: Record<string, () => Promise<unknown>> = {
+  status: loadHealth,
+  launch: loadHealth,
+  state: loadChart,
+  symbol: loadChart,
+  timeframe: loadChart,
+  type: loadChart,
+  info: loadChart,
+  search: loadChart,
+  range: loadChart,
+  scroll: loadChart,
+  discover: loadChart,
+  'ui-state': loadChart,
+  quote: loadData,
+  ohlcv: loadData,
+  values: loadData,
+  data: loadData,
+  analysis: () => import('./commands/analysis.js'),
+  history: () => import('./commands/history.js'),
+  batch: () => import('./commands/batch.js'),
+  pine: () => import('./commands/pine.js'),
+  screenshot: () => import('./commands/capture.js'),
+  replay: () => import('./commands/replay.js'),
+  draw: () => import('./commands/drawing.js'),
+  alert: () => import('./commands/alerts.js'),
+  watch: () => import('./commands/monitor.js'),
+  watchlist: () => import('./commands/watchlist.js'),
+  layout: () => import('./commands/layout.js'),
+  indicator: () => import('./commands/indicator.js'),
+  ui: () => import('./commands/ui.js'),
+  pane: () => import('./commands/pane.js'),
+  tab: () => import('./commands/tab.js'),
+  stream: () => import('./commands/stream.js'),
+};
+
+const cmd = process.argv[2];
+if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+  const uniqueLoaders = [...new Set(Object.values(COMMAND_MODULES))];
+  await Promise.all(uniqueLoaders.map(load => load()));
+} else if (Object.hasOwn(COMMAND_MODULES, cmd)) {
+  await COMMAND_MODULES[cmd]();
+}
 
 import { run } from './router.js';
 try {

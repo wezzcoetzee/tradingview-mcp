@@ -258,12 +258,18 @@ export async function getIndicator({ entity_id, _deps }: GetIndicatorParams) {
       if (!study) return { error: 'Study not found: ' + ${safeString(entity_id)} };
       var result = { inputs: null, visible: null };
       try { result.visible = study.isVisible(); } catch(e) {}
-      var info = {};
+      var info = Object.create(null);
       try { study.getInputsInfo().forEach(function(i) { info[i.id] = i; }); } catch(e) {}
-      result.inputs = resolveStudyInputs(study).map(function(inp) {
+      var rawInputs = resolveStudyInputs(study);
+      result.inputs = Array.isArray(rawInputs) ? rawInputs.filter(function(inp) {
+        if (!inp) return false;
+        if (inp.id === 'text' && typeof inp.value === 'string' && inp.value.length > 200) return false;
+        if (typeof inp.value === 'string' && inp.value.length > 500) return false;
+        return true;
+      }).map(function(inp) {
         var meta = info[inp.id] || {};
         return { id: inp.id, name: meta.name, type: meta.type, value: inp.value };
-      });
+      }) : rawInputs;
       return result;
     })()
   `);
@@ -378,10 +384,19 @@ export function downsample<T>(points: readonly T[], max: number): T[] {
 
 /** First, last, min and max of the numeric `equity` field; null when no point carries one. */
 export function summarizeEquity(points: readonly { time?: number; equity?: unknown }[]) {
-  const pts = points.filter((p): p is { time?: number; equity: number } => typeof p?.equity === 'number');
-  if (pts.length === 0) return null;
-  const byEquity = [...pts].sort((a, b) => a.equity - b.equity);
-  return { first: pts[0], last: pts[pts.length - 1], min: byEquity[0], max: byEquity[byEquity.length - 1] };
+  let first: { time?: number; equity: number } | null = null;
+  let last: { time?: number; equity: number } | null = null;
+  let min: { time?: number; equity: number } | null = null;
+  let max: { time?: number; equity: number } | null = null;
+  for (const p of points) {
+    if (typeof p?.equity !== 'number') continue;
+    const pt = p as { time?: number; equity: number };
+    if (!first) first = min = max = pt;
+    last = pt;
+    if (pt.equity < min!.equity) min = pt;
+    if (pt.equity > max!.equity) max = pt;
+  }
+  return first ? { first, last: last!, min: min!, max: max! } : null;
 }
 
 export interface GetEquityParams extends StudyFilterParams {
@@ -391,6 +406,8 @@ export interface GetEquityParams extends StudyFilterParams {
 
 export async function getEquity({ study_filter, max_points, summary, _deps }: GetEquityParams = {}) {
   const ev: Evaluate = _deps?.evaluate || evaluate;
+  const limit = Math.max(1, Math.floor(max_points == null ? DEFAULT_EQUITY_POINTS : requireFinite(max_points, 'max_points')));
+  const summaryOnly = Boolean(summary);
   const equity = await ev(`
     (function() {
       ${FIND_STRATEGY_JS}
@@ -419,19 +436,44 @@ export async function getEquity({ study_filter, max_points, summary, _deps }: Ge
             if (perf && typeof perf.value === 'function') perf = perf.value();
             if (perf && typeof perf === 'object') { var pkeys = Object.keys(perf); for (var p = 0; p < pkeys.length; p++) { if (/equity|drawdown|profit|net/i.test(pkeys[p])) perfData[pkeys[p]] = perf[pkeys[p]]; } }
           }
-          if (Object.keys(perfData).length > 0) return {data: [], equity_summary: perfData, source: 'internal_api', note: 'Full equity curve not available via API; equity summary metrics returned instead.'};
+          if (Object.keys(perfData).length > 0) return {data: [], total: 0, summary: null, equity_summary: perfData, source: 'internal_api', note: 'Full equity curve not available via API; equity summary metrics returned instead.'};
         }
-        return {data: data, source: 'internal_api'};
+        var total = data.length;
+        var first = null, last = null, min = null, max = null;
+        for (var j = 0; j < total; j++) {
+          var pt = data[j];
+          if (!pt || typeof pt.equity !== 'number') continue;
+          if (!first) first = min = max = pt;
+          last = pt;
+          if (pt.equity < min.equity) min = pt;
+          if (pt.equity > max.equity) max = pt;
+        }
+        var eqSummary = first ? {first: first, last: last, min: min, max: max} : null;
+        var shown = [];
+        if (!${summaryOnly} && total > 0) {
+          if (total <= ${limit}) { shown = data; }
+          else if (${limit} <= 1) { shown = [data[total - 1]]; }
+          else {
+            for (var k = 0; k < ${limit}; k++) shown.push(data[Math.round((k * (total - 1)) / (${limit} - 1))]);
+          }
+        }
+        return {data: shown, total: total, summary: eqSummary, source: 'internal_api'};
       } catch(e) { return {data: [], source: 'internal_api', error: e.message}; }
     })()
   `);
   if (equity?.error) return { success: false, error: equity.error };
-  const data: { time?: number; equity?: unknown }[] = equity?.data || [];
-  const limit = Math.max(1, Math.floor(max_points == null ? DEFAULT_EQUITY_POINTS : requireFinite(max_points, 'max_points')));
-  const shown = summary ? [] : downsample(data, limit);
+  const rawData: { time?: number; equity?: unknown }[] = equity?.data || [];
+  const precomputed = typeof equity?.total === 'number';
+  const shown = precomputed ? rawData : (summaryOnly ? [] : downsample(rawData, limit));
   return {
-    success: true, data_points: data.length, showing: shown.length, source: equity?.source,
-    summary: summarizeEquity(data), data: shown, equity_summary: equity?.equity_summary, note: equity?.note,
+    success: true,
+    data_points: precomputed ? equity.total : rawData.length,
+    showing: shown.length,
+    source: equity?.source,
+    summary: precomputed ? (equity.summary ?? null) : summarizeEquity(rawData),
+    data: shown,
+    equity_summary: equity?.equity_summary,
+    note: equity?.note,
   };
 }
 
@@ -512,11 +554,15 @@ export async function getDepth() {
         var price = parseFloat(priceEl.textContent.replace(/[^0-9.\\-]/g, ''));
         var size = sizeEl ? parseFloat(sizeEl.textContent.replace(/[^0-9.\\-]/g, '')) : 0;
         if (isNaN(price)) continue;
-        var rowClass = row.className || '';
-        var rowHTML = row.innerHTML || '';
-        if (/bid|buy/i.test(rowClass) || /bid|buy/i.test(rowHTML)) bids.push({ price, size });
-        else if (/ask|sell/i.test(rowClass) || /ask|sell/i.test(rowHTML)) asks.push({ price, size });
-        else unclassified.push({ price, size });
+        var rowClass = typeof row.className === 'string' ? row.className : '';
+        if (/bid|buy/i.test(rowClass)) bids.push({ price, size });
+        else if (/ask|sell/i.test(rowClass)) asks.push({ price, size });
+        else {
+          var rowHTML = row.innerHTML || '';
+          if (/bid|buy/i.test(rowHTML)) bids.push({ price, size });
+          else if (/ask|sell/i.test(rowHTML)) asks.push({ price, size });
+          else unclassified.push({ price, size });
+        }
       }
       if (unclassified.length > 0 && bids.length === 0 && asks.length === 0) {
         return { found: true, raw_values: unclassified, warning: 'could not classify bid/ask sides — no class/HTML markers matched' };

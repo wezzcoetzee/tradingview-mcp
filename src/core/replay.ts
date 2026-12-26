@@ -68,7 +68,7 @@ export async function start({ date, _deps }: StartReplayParams = {}) {
   for (let i = 0; i < 30; i++) {
     started = await evaluate(wv(`${rp}.isReplayStarted()`));
     currentDate = await evaluate(wv(`${rp}.currentDate()`));
-    if (started && currentDate !== null) break;
+    if (started && currentDate != null) break;
     await sleep(waitOpts.interval ?? 250);
   }
 
@@ -124,11 +124,15 @@ export async function jump({ date, _deps }: JumpParams = {}) {
 
   const before = await evaluate(wv(`${rp}.currentDate()`));
   await evaluateAsync(`${rp}.selectDate(${ts}).then(function() { return 'ok'; })`);
-  const { ok, value } = await waitFor(wv(`${rp}.currentDate()`), (d) => d !== before, { timeout: 5000, ...waitOpts });
-  // Jumping to the day the replay is already on leaves the date unchanged.
-  if (!ok && typeof before === 'number' && Math.floor(before / 86400) === Math.floor(ts / 86400000)) {
-    return { success: true, action: 'jump', date, previous_date: before, current_date: before, unchanged: true };
+  const sameDay = typeof before === 'number' && Math.floor(before / 86400) === Math.floor(ts / 86400000);
+  if (sameDay) {
+    const immediate = await evaluate(wv(`${rp}.currentDate()`));
+    if (immediate === before) {
+      return { success: true, action: 'jump', date, previous_date: before, current_date: before, unchanged: true };
+    }
+    return { success: true, action: 'jump', date, previous_date: before, current_date: immediate };
   }
+  const { ok, value } = await waitFor(wv(`${rp}.currentDate()`), (d) => d !== before, { timeout: 5000, ...waitOpts });
   if (!ok) {
     return { success: false, action: 'jump', error: 'Replay date did not change', date, previous_date: before, current_date: value ?? before };
   }

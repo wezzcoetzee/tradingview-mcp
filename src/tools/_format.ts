@@ -24,13 +24,18 @@ export function progressReporter(extra: ToolExtra): ReportProgress | undefined {
  * A string `image_base64` (PNG) is returned as MCP image content instead of JSON text.
  */
 export function jsonResult(obj: unknown, isError = false): CallToolResult {
-  const failed = isError || (typeof obj === 'object' && obj !== null && 'success' in obj && obj.success === false);
-  const { image_base64, ...rest } = (typeof obj === 'object' && obj !== null ? obj : {}) as { image_base64?: unknown };
-  const image = typeof image_base64 === 'string' ? image_base64 : undefined;
-  const body = image === undefined ? obj : rest;
+  const isObj = typeof obj === 'object' && obj !== null;
+  const failed = isError || (isObj && 'success' in obj && obj.success === false);
+  let image: string | undefined;
+  let body: unknown = obj;
+  if (isObj && 'image_base64' in obj && typeof obj.image_base64 === 'string') {
+    const { image_base64, ...rest } = obj as { image_base64: string };
+    image = image_base64;
+    body = rest;
+  }
   return {
     content: [
-      { type: 'text' as const, text: JSON.stringify(body, null, 2) },
+      { type: 'text' as const, text: JSON.stringify(body) },
       ...(image === undefined ? [] : [{ type: 'image' as const, data: image, mimeType: 'image/png' }]),
     ],
     ...(failed && { isError: true }),

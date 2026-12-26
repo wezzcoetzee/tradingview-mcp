@@ -62,36 +62,35 @@ const FIND_MONACO = `
 export async function ensurePineEditorOpen() {
   const already = await evaluate(`
     (function() {
-      var m = ${FIND_MONACO};
-      return m !== null;
+      if (${FIND_MONACO} !== null) return true;
+      var bwb = window.TradingView && window.TradingView.bottomWidgetBar;
+      if (bwb) {
+        if (typeof bwb.activateScriptEditorTab === 'function') bwb.activateScriptEditorTab();
+        else if (typeof bwb.showWidget === 'function') bwb.showWidget('pine-editor');
+      } else {
+        var btn = document.querySelector('[aria-label="Pine"]')
+          || document.querySelector('[data-name="pine-dialog-button"]');
+        if (btn) btn.click();
+      }
+      return ${FIND_MONACO} !== null;
     })()
   `);
   if (already) return true;
 
-  await evaluate(`
-    (function() {
-      var bwb = window.TradingView && window.TradingView.bottomWidgetBar;
-      if (!bwb) return;
-      if (typeof bwb.activateScriptEditorTab === 'function') bwb.activateScriptEditorTab();
-      else if (typeof bwb.showWidget === 'function') bwb.showWidget('pine-editor');
-    })()
-  `);
-
-  await evaluate(`
-    (function() {
-      var btn = document.querySelector('[aria-label="Pine"]')
-        || document.querySelector('[data-name="pine-dialog-button"]');
-      if (btn) btn.click();
-    })()
-  `);
-
-  for (let i = 0; i < 50; i++) {
-    await sleep(200);
-    const ready = await evaluate(`(function() { return ${FIND_MONACO} !== null; })()`);
-    if (ready) return true;
-  }
-  return false;
+  const { ok } = await waitFor<boolean>(
+    `(function() { return ${FIND_MONACO} !== null; })()`,
+    Boolean,
+    { timeout: 10000, interval: 100 },
+  );
+  return ok;
 }
+
+const ARRAY_FROM_RE = /(\w+)\s*=\s*array\.from\(([^)]*)\)/;
+const ARRAY_NEW_RE = /(\w+)\s*=\s*array\.new(?:<\w+>|_\w+)\((\d+)?/;
+const ARRAY_MUTATOR_RE = /(?:array\.(\w+)\(\s*(\w+)|(\w+)\.(\w+)\()/g;
+const ARRAY_GET_SET_RE = /array\.(get|set)\(\s*(\w+)\s*,\s*(-?\d+)/g;
+const FIRST_LAST_RE = /(\w+)\.(first|last)\(\)/g;
+const MUTATORS = new Set(['push', 'unshift', 'insert', 'pop', 'shift', 'remove', 'clear']);
 
 export function analyze({ source }: { source: string }) {
   const lines = source.split('\n');
@@ -106,10 +105,15 @@ export function analyze({ source }: { source: string }) {
     break;
   }
 
-  const arrays = new Map();
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fromMatch = line.match(/(\w+)\s*=\s*array\.from\(([^)]*)\)/);
+  const codeLines = lines.map(line => {
+    const idx = line.indexOf('//');
+    return idx >= 0 ? line.slice(0, idx) : line;
+  });
+
+  const arrays = new Map<string, { name: string; size: number | null; line: number }>();
+  for (let i = 0; i < codeLines.length; i++) {
+    const line = codeLines[i];
+    const fromMatch = ARRAY_FROM_RE.exec(line);
     if (fromMatch) {
       const name = fromMatch[1].trim();
       const args = fromMatch[2].trim();
@@ -118,7 +122,7 @@ export function analyze({ source }: { source: string }) {
       arrays.set(name, { name, size, line: i + 1 });
       continue;
     }
-    const newMatch = line.match(/(\w+)\s*=\s*array\.new(?:<\w+>|_\w+)\((\d+)?/);
+    const newMatch = ARRAY_NEW_RE.exec(line);
     if (newMatch) {
       const name = newMatch[1].trim();
       const size = newMatch[2] !== undefined ? parseInt(newMatch[2], 10) : null;
@@ -127,22 +131,24 @@ export function analyze({ source }: { source: string }) {
   }
 
   // Any mutation makes a declared size stale, so stop trusting it
-  const mutator = /(?:array\.(\w+)\(\s*(\w+)|(\w+)\.(\w+)\()/g;
-  const MUTATORS = new Set(['push', 'unshift', 'insert', 'pop', 'shift', 'remove', 'clear']);
-  for (const line of lines) {
+  for (const line of codeLines) {
+    ARRAY_MUTATOR_RE.lastIndex = 0;
     let m;
-    while ((m = mutator.exec(line)) !== null) {
+    while ((m = ARRAY_MUTATOR_RE.exec(line)) !== null) {
       const [method, name] = m[1] ? [m[1], m[2]] : [m[4], m[3]];
       const info = arrays.get(name);
       if (info && MUTATORS.has(method)) info.size = null;
     }
   }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const pattern = /array\.(get|set)\(\s*(\w+)\s*,\s*(-?\d+)/g;
+  const hasStrategyDecl = codeLines.some(l => l.trim().startsWith('strategy('));
+  let reportedMissingStrategy = false;
+
+  for (let i = 0; i < codeLines.length; i++) {
+    const line = codeLines[i];
+    ARRAY_GET_SET_RE.lastIndex = 0;
     let match;
-    while ((match = pattern.exec(line)) !== null) {
+    while ((match = ARRAY_GET_SET_RE.exec(line)) !== null) {
       const method = match[1];
       const arrName = match[2];
       const idx = parseInt(match[3], 10);
@@ -156,13 +162,9 @@ export function analyze({ source }: { source: string }) {
         });
       }
     }
-  }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const firstLastPattern = /(\w+)\.(first|last)\(\)/g;
-    let match;
-    while ((match = firstLastPattern.exec(line)) !== null) {
+    FIRST_LAST_RE.lastIndex = 0;
+    while ((match = FIRST_LAST_RE.exec(line)) !== null) {
       const arrName = match[1];
       if (arrName === 'array') continue;
       const info = arrays.get(arrName);
@@ -174,23 +176,16 @@ export function analyze({ source }: { source: string }) {
         });
       }
     }
-  }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (trimmed.includes('strategy.entry') || trimmed.includes('strategy.close')) {
-      let hasStrategyDecl = false;
-      for (const l of lines) {
-        if (l.trim().startsWith('strategy(')) { hasStrategyDecl = true; break; }
-      }
-      if (!hasStrategyDecl) {
+    if (!reportedMissingStrategy && !hasStrategyDecl) {
+      const trimmed = line.trim();
+      if (trimmed.includes('strategy.entry') || trimmed.includes('strategy.close')) {
         diagnostics.push({
           line: i + 1, column: 1,
           message: 'strategy.entry/close used but no strategy() declaration found — did you mean to use indicator()?',
           severity: 'error',
         });
-        break;
+        reportedMissingStrategy = true;
       }
     }
   }
@@ -228,6 +223,7 @@ export async function check({ source, fetchFn = fetch }: { source: string; fetch
         'Referer': 'https://www.tradingview.com/',
       },
       body: formData,
+      signal: AbortSignal.timeout(15000),
     }
   );
 
@@ -366,7 +362,7 @@ export async function setSource({ source }: { source: string }) {
   const set = await setEditorValue(source);
 
   if (!set) throw new Error('Monaco found but setValue() failed.');
-  return { success: true, lines_set: source.split('\n').length, script_name: await readEditorTitle() };
+  return { success: true, lines_set: source.split('\n').length, script_name: parseScriptTitle(source) };
 }
 
 /** Monaco marker severities: Hint 1, Info 2, Warning 4, Error 8. */
@@ -586,7 +582,7 @@ export async function getConsole({ limit }: { limit?: number } = {}) {
         var tsMatch = text.match(/^(\\d{4}-\\d{2}-\\d{2}\\s+)?\\d{2}:\\d{2}:\\d{2}/);
         if (tsMatch) ts = tsMatch[0];
         var type = 'info';
-        var cls = rows[i].className || '';
+        var cls = typeof rows[i].className === 'string' ? rows[i].className : (rows[i].getAttribute('class') || '');
         if (/error/i.test(cls) || /error/i.test(text.substring(0, 30))) type = 'error';
         else if (/compil/i.test(text.substring(0, 40))) type = 'compile';
         else if (/warn/i.test(cls)) type = 'warning';
@@ -681,7 +677,7 @@ export async function openScript({ name, replace_current }: { name: string; repl
               var m = ${FIND_MONACO};
               if (m) {
                 m.editor.setValue(source);
-                return {success: true, name: match.scriptName || match.scriptTitle, id: id, lines: source.split('\\n').length};
+                return {success: true, name: match.scriptName || match.scriptTitle, id: id, lines: source.split('\\n').length, source: source};
               }
               return {error: 'Monaco editor not found to inject source', name: match.scriptName || match.scriptTitle};
             });
@@ -694,7 +690,7 @@ export async function openScript({ name, replace_current }: { name: string; repl
     throw new Error(result.error);
   }
 
-  return { success: true, name: result.name, script_name: await readEditorTitle(), script_id: result.id, lines: result.lines, source: 'internal_api', opened: true };
+  return { success: true, name: result.name, script_name: parseScriptTitle(result.source ?? ''), script_id: result.id, lines: result.lines, source: 'internal_api', opened: true };
 }
 
 export async function listScripts() {

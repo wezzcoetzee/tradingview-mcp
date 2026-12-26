@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { defineTool, DESTRUCTIVE, READ_ONLY, WRITE } from './_format.js';
+import { defineTool, DESTRUCTIVE, READ_ONLY, WRITE, zBool } from './_format.js';
 import * as core from '../core/pine.js';
 
 export function registerPineTools(server: McpServer) {
@@ -69,7 +69,7 @@ export function registerPineTools(server: McpServer) {
     description: 'Replace the editor contents with a new blank Pine Script template. Does not open a new tab: if the editor holds a saved script, a following pine_save would overwrite it, so this refuses unless replace_current is true.',
     inputSchema: {
       type: z.enum(['indicator', 'strategy', 'library']).describe('Type of script to create'),
-      replace_current: z.boolean().optional().describe('Set true to replace the editor contents even though a saved script is open (a later pine_save would overwrite it)'),
+      replace_current: zBool.optional().describe('Set true to replace the editor contents even though a saved script is open (a later pine_save would overwrite it)'),
     },
     annotations: DESTRUCTIVE,
     run: ({ type, replace_current }) => core.newScript({ type, replace_current }),
@@ -80,7 +80,7 @@ export function registerPineTools(server: McpServer) {
     description: 'Load a saved Pine Script by name into the editor by replacing its contents (the editor still holds the previously open script, so a pine_save would overwrite that one). Refuses when a saved script is open unless replace_current is true.',
     inputSchema: {
       name: z.string().describe('Name of the saved script to open (case-insensitive match)'),
-      replace_current: z.boolean().optional().describe('Set true to replace the editor contents even though a saved script is open (a later pine_save would overwrite it)'),
+      replace_current: zBool.optional().describe('Set true to replace the editor contents even though a saved script is open (a later pine_save would overwrite it)'),
     },
     annotations: DESTRUCTIVE,
     run: ({ name, replace_current }) => core.openScript({ name, replace_current }),
@@ -96,7 +96,7 @@ export function registerPineTools(server: McpServer) {
 
   defineTool(server, {
     name: 'pine_analyze',
-    description: 'Offline static analysis of the given source, ignoring the editor and needing no TradingView connection. Catches array out-of-bounds, unguarded array.first()/last(), bad loop bounds and implicit bool casts. It does not compile, so run pine_check or pine_smart_compile for compile errors.',
+    description: 'Offline static analysis of the given source, ignoring the editor and needing no TradingView connection. Catches array out-of-bounds, unguarded array.first()/last(), strategy.entry/close without strategy(), and Pine versions older than v5. It does not compile, so run pine_check or pine_smart_compile for compile errors.',
     inputSchema: {
       source: z.string().describe('Pine Script source code to analyze'),
     },

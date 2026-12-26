@@ -185,4 +185,16 @@ describe('analysis snapshots', () => {
     await assert.rejects(getStudySeries({ entity_id: 's1', _deps: f.deps }), /both capture attempts/);
     await assert.rejects(getAnalysisSnapshot({ _deps: { evaluate: async () => { throw new Error('offline connection failure'); } } }), /offline connection failure/);
   });
+
+  it('keeps horizontal levels even when 50+ newer sloped lines exist and reads only the latest study bar', async () => {
+    const f = fixture();
+    const lines = f.study._graphics._primitivesCollection.dwglines.get('lines')?.get(false)?._primitivesDataById;
+    assert.ok(lines);
+    for (let i = 3; i <= 60; i++) lines.set(i, { y1: i, y2: i + 1 });
+    const lookedUp: number[] = [];
+    f.study.data = () => ({ valueAt: i => { lookedUp.push(i); return f.rows.get(i); } });
+    const result = await getAnalysisSnapshot({ sections: ['studies', 'levels'], _deps: f.deps });
+    assert.deepEqual(result.sections.levels?.data, [{ name: 'Example', levels: [5] }]);
+    assert.deepEqual(lookedUp, [12]);
+  });
 });
