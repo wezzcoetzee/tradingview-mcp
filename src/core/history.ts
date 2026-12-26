@@ -30,8 +30,21 @@ export async function getOhlcvPage({ from, to, before, count, _deps }: HistoryPa
     var chart = ${CHART_API};
     var bars = chart._chartWidget.model().mainSeries().bars();
     if (!bars || typeof bars.valueAt !== 'function' || typeof bars.firstIndex !== 'function' || typeof bars.lastIndex !== 'function') return { supported: false, bars: [] };
+    var first = bars.firstIndex(), last = bars.lastIndex();
+    var upper = Math.min(${to ?? 'Infinity'}, ${before ?? 'Infinity'});
+    var start = last;
+    if (upper < Infinity && first <= last) {
+      var lo = first, hi = last;
+      while (lo < hi) {
+        var mid = (lo + hi + 1) >> 1;
+        var mv = bars.valueAt(mid);
+        if (!mv) { lo = last; break; }
+        if (mv[0] <= upper) lo = mid; else hi = mid - 1;
+      }
+      start = lo;
+    }
     var result = [];
-    for (var i = bars.lastIndex(); i >= bars.firstIndex(); i--) {
+    for (var i = start; i >= first; i--) {
       var v = bars.valueAt(i);
       if (!v || v[0] > ${to ?? 'Infinity'} || v[0] >= ${before ?? 'Infinity'}) continue;
       if (v[0] < ${from ?? '-Infinity'}) break;
@@ -83,7 +96,13 @@ export async function loadHistory({ from, to, count, max_attempts, timeout_ms, p
     var bars = chart._chartWidget.model().mainSeries().bars();
     if (!bars || typeof bars.firstIndex !== 'function' || typeof bars.lastIndex !== 'function' || typeof bars.valueAt !== 'function') return {supported:false,from:null,to:null,count:0};
     var first = bars.firstIndex(), last = bars.lastIndex(), a = bars.valueAt(first), b = bars.valueAt(last), count = 0;
-    for (var i = first; i <= last; i++) { var v = bars.valueAt(i); if (v && v[0] >= ${from ?? '-Infinity'} && v[0] <= ${to ?? 'Infinity'}) count++; }
+    var minT = ${from ?? '-Infinity'}, maxT = ${to ?? 'Infinity'};
+    for (var i = first; i <= last; i++) {
+      var v = bars.valueAt(i);
+      if (!v) continue;
+      if (v[0] > maxT) break;
+      if (v[0] >= minT) count++;
+    }
     return { supported:true,symbol:chart.symbol(),timeframe:chart.resolution(),from:a ? a[0] : null,to:b ? b[0] : null,count:count,first_index:first,visible:typeof chart.getVisibleBarsRange === 'function' ? chart.getVisibleBarsRange() : null };
     } catch (e) { return {supported:false,from:null,to:null,count:0}; }
   })()`);

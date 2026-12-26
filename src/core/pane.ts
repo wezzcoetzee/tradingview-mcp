@@ -136,12 +136,19 @@ export async function focus({ index, _deps }: FocusParams) {
       var all = cwc.getAll();
       if (${idx} >= all.length) return { error: 'Pane index ' + ${idx} + ' out of range (have ' + all.length + ' panes)' };
       var chart = all[${idx}];
-      if (chart._mainDiv) chart._mainDiv.click();
-      return { focused: ${idx}, total: all.length };
+      var active = ${CHART_API};
+      if (!active._chartWidget || active._chartWidget !== chart) {
+        if (chart._mainDiv) chart._mainDiv.click();
+        active = ${CHART_API};
+      }
+      return { focused: ${idx}, total: all.length, active: !!(active._chartWidget && active._chartWidget === chart) };
     })()
   `);
 
   if (result?.error) throw new Error(result.error);
+  if (result?.active === true) {
+    return { success: true, focused_index: result.focused, total_panes: result.total };
+  }
 
   const { ok, value } = await waitFor<number>(ACTIVE_PANE_INDEX, (current) => current === idx, waitOpts);
   if (!ok) {

@@ -1,6 +1,6 @@
 import { evaluate, requireFinite, requireText } from '../connection.js';
 import { CHART_API, type WithDeps } from './_page.js';
-import { buildGraphicsJS, boxZones, horizontalLevels, tableRows, summarizeBars, type readGraphics } from './data.js';
+import { boxZones, horizontalLevels, tableRows, summarizeBars, type readGraphics } from './data.js';
 
 export const ANALYSIS_SECTIONS = ['price', 'studies', 'levels', 'labels', 'tables', 'zones'] as const;
 export type AnalysisSection = typeof ANALYSIS_SECTIONS[number];
@@ -49,14 +49,16 @@ function bounds({ count, from, to }: Bounds) {
   return { limit, start, end };
 }
 
-function evidenceExpression(options: Bounds & { entity_id?: string; plots?: string[]; sections: readonly AnalysisSection[]; study_filter?: string }) {
+function evidenceExpression(options: Bounds & { entity_id?: string; plots?: string[]; sections: readonly AnalysisSection[]; study_filter?: string; latestStudyRowOnly?: boolean }) {
   const { limit, start, end } = bounds(options);
-  const config = JSON.stringify({ ...options, limit, start, end });
-  const collections = { levels: ['dwglines', 'lines'], labels: ['dwglabels', 'labels'], tables: ['dwgtablecells', 'tableCells'], zones: ['dwgboxes', 'boxes'] };
-  const graphics = Object.entries(collections).filter(([section]) => options.sections.includes(section as AnalysisSection)).map(([section, [collection, key]]) => `
-    try { var graphics = (${buildGraphicsJS(collection, key, options.study_filter)}); result.graphics.${section} = graphics.studies; if (graphics.errors.length) result.failures.${section} = graphics.errors.join('; '); if (config.study_filter && !graphics.available.some(function(name) { return name.toLowerCase().indexOf(config.study_filter.toLowerCase()) >= 0; })) result.failures.${section} = 'No studies match the requested filter.'; }
-    catch (e) { result.failures.${section} = String(e); }
-  `).join('\n');
+  const config = JSON.stringify({ ...options, limit, start, end, latestStudyRowOnly: !!options.latestStudyRowOnly });
+  const requestedGraphics = ([
+    ['levels', 'dwglines', 'lines'],
+    ['labels', 'dwglabels', 'labels'],
+    ['tables', 'dwgtablecells', 'tableCells'],
+    ['zones', 'dwgboxes', 'boxes'],
+  ] as const).filter(([section]) => options.sections.includes(section));
+  const graphicsSpecs = JSON.stringify(requestedGraphics);
   return `(function() {
     var config = ${config};
     var started = new Date().toISOString();
@@ -84,32 +86,67 @@ function evidenceExpression(options: Bounds & { entity_id?: string; plots?: stri
     };
     var latest = bars.valueAt(bars.lastIndex());
     result.metadata.bar_timestamp = latest ? numeric(latest[0]) : null;
+    var needPrice = config.sections.indexOf('price') >= 0;
+    var needStudies = config.sections.indexOf('studies') >= 0;
+    var needAllBars = needPrice || (needStudies && !config.latestStudyRowOnly);
     var indexed = [];
-    for (var i = bars.lastIndex(), first = bars.firstIndex(); i >= first && indexed.length < config.limit; i--) {
-      var v = bars.valueAt(i);
-      if (!v || numeric(v[0]) === null) continue;
-      if (config.end !== null && v[0] > config.end) continue;
-      if (config.start !== null && v[0] < config.start) break;
-      indexed.push({index: i, value: v});
+    if (needAllBars) {
+      for (var i = bars.lastIndex(), first = bars.firstIndex(); i >= first && indexed.length < config.limit; i--) {
+        var v = bars.valueAt(i);
+        if (!v || numeric(v[0]) === null) continue;
+        if (config.end !== null && v[0] > config.end) continue;
+        if (config.start !== null && v[0] < config.start) break;
+        indexed.push({index: i, value: v});
+      }
+      indexed.reverse();
+      if (needPrice || !config.latestStudyRowOnly) {
+        result.bars = indexed.map(function(b) { var v = b.value; return {time: v[0], open: numeric(v[1]), high: numeric(v[2]), low: numeric(v[3]), close: numeric(v[4]), volume: numeric(v[5])}; });
+      }
+    } else if (needStudies) {
+      for (var i = bars.lastIndex(), first = bars.firstIndex(); i >= first; i--) {
+        var v = bars.valueAt(i);
+        if (!v || numeric(v[0]) === null) continue;
+        if (config.end !== null && v[0] > config.end) continue;
+        if (config.start !== null && v[0] < config.start) break;
+        indexed.push({index: i, value: v});
+        break;
+      }
     }
-    indexed.reverse();
-    result.bars = indexed.map(function(b) { var v = b.value; return {time: v[0], open: numeric(v[1]), high: numeric(v[2]), low: numeric(v[3]), close: numeric(v[4]), volume: numeric(v[5])}; });
-    if (config.sections.indexOf('studies') >= 0) {
-      var sources = model.model().dataSources();
-      for (var s of sources) {
-        if (!s || typeof s.metaInfo !== 'function') continue;
-        var id = typeof s.id === 'function' ? s.id() : s.id;
-        if (config.entity_id !== undefined && id !== config.entity_id) continue;
+    var studyBars = config.latestStudyRowOnly && indexed.length > 1 ? indexed.slice(-1) : indexed;
+    var graphicsSpecs = ${graphicsSpecs};
+    var sources = (needStudies || graphicsSpecs.length > 0) ? model.model().dataSources() : [];
+    var filterLower = config.study_filter ? config.study_filter.toLowerCase() : '';
+    var graphicsAvailable = [];
+    var graphicsBySection = Object.create(null);
+    var graphicsErrors = Object.create(null);
+    for (var gi = 0; gi < graphicsSpecs.length; gi++) {
+      graphicsBySection[graphicsSpecs[gi][0]] = [];
+      graphicsErrors[graphicsSpecs[gi][0]] = [];
+    }
+    for (var si = 0; si < sources.length; si++) {
+      var s = sources[si];
+      if (!s || typeof s.metaInfo !== 'function') continue;
+      var id = typeof s.id === 'function' ? s.id() : s.id;
+      var meta = null;
+      var name = '';
+      try {
+        meta = s.metaInfo();
+        name = (meta && (meta.description || meta.shortDescription)) || '';
+      } catch (e) {
+        if (needStudies) result.failures.studies = 'A study could not be read: ' + String(e);
+        for (var ge = 0; ge < graphicsSpecs.length; ge++) graphicsErrors[graphicsSpecs[ge][0]].push(String(e));
+        continue;
+      }
+      if (name) graphicsAvailable.push(name);
+      var matchesFilter = !filterLower || name.toLowerCase().indexOf(filterLower) >= 0;
+      if (needStudies && (config.entity_id === undefined || id === config.entity_id) && matchesFilter) {
         try {
-          var meta = s.metaInfo();
-          var name = meta.description || meta.shortDescription || '';
-          if (config.study_filter && name.toLowerCase().indexOf(config.study_filter.toLowerCase()) < 0) continue;
           var study = {entity_id: id, name: name, inputs: null, plots: [], rows: [], warnings: []};
           var selected = (meta.plots || []).map(function(p, n) { return {id: p.id, name: (meta.styles && meta.styles[p.id] && meta.styles[p.id].title) || p.id, type: p.type, column: n + 1}; }).filter(function(p) {
             return p.type === 'line' && (!config.plots || config.plots.indexOf(p.id) >= 0 || config.plots.indexOf(p.name) >= 0);
           });
           study.plots = selected.map(function(p) { return {id: p.id, name: p.name}; });
-          if (!indexed.length) study.warnings.push('No underlying loaded bars in the requested range.');
+          if (!studyBars.length) study.warnings.push('No underlying loaded bars in the requested range.');
           if (!selected.length) study.warnings.push('No matching numeric line plots with a supported layout.');
           if (config.plots && config.plots.some(function(p) { return !selected.some(function(s) { return s.id === p || s.name === p; }); })) study.warnings.push('Some requested plots are missing or unsupported.');
           try {
@@ -120,7 +157,7 @@ function evidenceExpression(options: Bounds & { entity_id?: string; plots?: stri
           try { data = s.data(); } catch (e) {}
           if (!data || typeof data.valueAt !== 'function') study.warnings.push('Historical study data().valueAt is unavailable.');
           var misaligned = false;
-          study.rows = indexed.map(function(b) {
+          study.rows = studyBars.map(function(b) {
             var row = data && typeof data.valueAt === 'function' ? data.valueAt(b.index) : null;
             // Never join nearest rows or accept a different timestamp as historical evidence.
             var aligned = Array.isArray(row) && row[0] === b.value[0];
@@ -134,9 +171,49 @@ function evidenceExpression(options: Bounds & { entity_id?: string; plots?: stri
           result.studies.push(study);
         } catch (e) { result.failures.studies = 'A study could not be read: ' + String(e); }
       }
-      if (config.study_filter && !result.studies.length && !result.failures.studies) result.failures.studies = 'No studies match the requested filter.';
+      if (graphicsSpecs.length > 0 && name && matchesFilter && s._graphics && s._graphics._primitivesCollection) {
+        var pc = s._graphics._primitivesCollection;
+        for (var gs = 0; gs < graphicsSpecs.length; gs++) {
+          var spec = graphicsSpecs[gs];
+          var sec = spec[0], collName = spec[1], mapKey = spec[2];
+          var items = [];
+          try {
+            var outer = pc[collName];
+            if (outer) {
+              var inner = outer.get(mapKey);
+              if (inner) {
+                var coll = inner.get(false);
+                if (coll && coll._primitivesDataById && coll._primitivesDataById.size > 0) {
+                  coll._primitivesDataById.forEach(function(v, pid) { items.push({id: pid, raw: v}); });
+                }
+              }
+            }
+          } catch (e) { graphicsErrors[sec].push(name + ': ' + String(e)); }
+          if (items.length === 0 && collName === 'dwgtablecells') {
+            try {
+              var tcOuter = pc.dwgtablecells;
+              if (tcOuter) {
+                var tcColl = tcOuter.get('tableCells');
+                if (tcColl && tcColl._primitivesDataById && tcColl._primitivesDataById.size > 0) {
+                  tcColl._primitivesDataById.forEach(function(v, pid) { items.push({id: pid, raw: v}); });
+                }
+              }
+            } catch (e) {}
+          }
+          if (items.length > 0) graphicsBySection[sec].push({name: name, count: items.length, items: items});
+        }
+      }
     }
-    ${graphics}
+    if (needStudies && filterLower && !result.studies.length && !result.failures.studies) result.failures.studies = 'No studies match the requested filter.';
+    if (graphicsSpecs.length > 0) {
+      var filterMatchedAny = !filterLower || graphicsAvailable.some(function(n) { return n.toLowerCase().indexOf(filterLower) >= 0; });
+      for (var gf = 0; gf < graphicsSpecs.length; gf++) {
+        var fsec = graphicsSpecs[gf][0];
+        result.graphics[fsec] = graphicsBySection[fsec];
+        if (graphicsErrors[fsec].length) result.failures[fsec] = graphicsErrors[fsec].join('; ');
+        if (!filterMatchedAny) result.failures[fsec] = 'No studies match the requested filter.';
+      }
+    }
     result.changed = ${CHART_API} !== api || api._chartWidget.model() !== model || model.mainSeries() !== main || main.bars() !== bars || before !== identity();
     result.capture_end = new Date().toISOString();
     return result;
@@ -171,7 +248,7 @@ function context(result: Evidence) {
 export async function getAnalysisSnapshot({ count = 100, sections = [...ANALYSIS_SECTIONS], study_filter, _deps }: AnalysisSnapshotParams = {}) {
   if (!sections.length || sections.some(s => !ANALYSIS_SECTIONS.includes(s))) throw new Error('sections must contain supported analysis sections');
   const requested = [...new Set(sections)];
-  const result = await readEvidence({ count, sections: requested, study_filter }, _deps);
+  const result = await readEvidence({ count, sections: requested, study_filter, latestStudyRowOnly: true }, _deps);
   const warnings = [...result.warnings];
   const output: Partial<Record<AnalysisSection, { status: 'ok' | 'partial' | 'unavailable'; data: unknown; warning?: string }>> = {};
   for (const section of requested) {
@@ -187,11 +264,12 @@ export async function getAnalysisSnapshot({ count = 100, sections = [...ANALYSIS
       warnings.push(...result.studies.flatMap(s => s.warnings));
     } else {
       const studies = result.graphics[section] ?? [];
-      const truncated = studies.some(s => s.items.length > (section === 'tables' ? 200 : 50));
+      const cap = section === 'tables' ? 200 : 50;
+      const truncated = studies.some(s => s.items.length > cap);
       const data = studies.map(s => {
-        const items = s.items.slice(-(section === 'tables' ? 200 : 50));
-        if (section === 'levels') return { name: s.name, levels: horizontalLevels(items) };
-        if (section === 'zones') return { name: s.name, zones: boxZones(items) };
+        if (section === 'levels') return { name: s.name, levels: horizontalLevels(s.items, cap) };
+        if (section === 'zones') return { name: s.name, zones: boxZones(s.items, cap) };
+        const items = s.items.slice(-cap);
         if (section === 'tables') return { name: s.name, tables: tableRows(items) };
         return { name: s.name, labels: items.map(({ raw }) => ({ text: raw.t ?? '', price: raw.y ?? null })) };
       });

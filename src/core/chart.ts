@@ -80,7 +80,8 @@ export async function setType({ chart_type, _deps }: SetTypeParams) {
   if (!VALID_CHART_STYLES.has(typeNum)) {
     throw new Error(`Unknown chart type: ${chart_type}. Use a name (${Object.keys(CHART_TYPES).join(', ')}) or one of the numbers ${[...VALID_CHART_STYLES].join(', ')}.`);
   }
-  await evaluate(`${CHART_API}.setChartType(${typeNum})`);
+  const immediate = await evaluate(`(function() { var c = ${CHART_API}; c.setChartType(${typeNum}); return c.chartType(); })()`);
+  if (immediate === typeNum) return { success: true, chart_type, type_num: typeNum };
   const { ok, value } = await waitFor<number>(`${CHART_API}.chartType()`, (v) => v === typeNum, { timeout: 3000, ...waitOpts });
   if (!ok) {
     return { success: false, error: 'Chart type did not change', expected: typeNum, seen: value ?? null };
@@ -166,9 +167,9 @@ type Evaluate = ReturnType<typeof _resolve>['evaluate'];
 interface LoadedBars { loaded_from: number | null; loaded_to: number | null }
 
 type ZoomResult =
-  | ({ found: false } & LoadedBars)
+  | ({ found: false; resolution?: string } & LoadedBars)
   /** zoomed_* are the times of the first and last loaded bars inside the requested range. */
-  | ({ found: true; zoomed_from: number; zoomed_to: number } & LoadedBars);
+  | ({ found: true; zoomed_from: number; zoomed_to: number; resolution?: string } & LoadedBars);
 
 type FoundZoom = Extract<ZoomResult, { found: true }>;
 
@@ -185,16 +186,28 @@ async function zoomToTimeRange(evaluate: Evaluate, from: number, to: number): Pr
       var startIdx = bars.firstIndex();
       var endIdx = bars.lastIndex();
       var first = bars.valueAt(startIdx), last = bars.valueAt(endIdx);
+      var scanFrom = startIdx;
+      if (startIdx <= endIdx) {
+        var lo = startIdx, hi = endIdx;
+        while (lo < hi) {
+          var mid = (lo + hi) >> 1;
+          var mv = bars.valueAt(mid);
+          if (!mv) { lo = startIdx; break; }
+          if (mv[0] < ${from}) lo = mid + 1; else hi = mid;
+        }
+        scanFrom = lo;
+      }
       var fromIdx = -1, toIdx = -1, zoomedFrom = null, zoomedTo = null;
-      for (var i = startIdx; i <= endIdx; i++) {
+      for (var i = scanFrom; i <= endIdx; i++) {
         var v = bars.valueAt(i);
-        if (!v || v[0] < ${from} || v[0] > ${to}) continue;
+        if (!v || v[0] < ${from}) continue;
+        if (v[0] > ${to}) break;
         if (fromIdx < 0) { fromIdx = i; zoomedFrom = v[0]; }
         toIdx = i;
         zoomedTo = v[0];
       }
       if (fromIdx >= 0) ts.zoomToBarsRange(fromIdx, toIdx);
-      return { found: fromIdx >= 0, loaded_from: first ? first[0] : null, loaded_to: last ? last[0] : null, zoomed_from: zoomedFrom, zoomed_to: zoomedTo };
+      return { found: fromIdx >= 0, resolution: chart.resolution(), loaded_from: first ? first[0] : null, loaded_to: last ? last[0] : null, zoomed_from: zoomedFrom, zoomed_to: zoomedTo };
     })()
   `);
 }
@@ -250,7 +263,7 @@ export async function setVisibleRange({ from, to, _deps }: SetVisibleRangeParams
   if (requested.from > requested.to) throw new Error(`from (${requested.from}) must not be after to (${requested.to})`);
   const zoom = await zoomToTimeRange(evaluate, requested.from, requested.to);
   if (!zoom.found) return notInLoadedRange(requested, zoom);
-  const resolution = await evaluate(`${CHART_API}.resolution()`);
+  const resolution = zoom.resolution ?? await evaluate(`${CHART_API}.resolution()`);
   const { ok, value, expected } = await waitForVisibleRange(zoom, resolution, evaluate, waitOpts);
   if (!ok) {
     return { success: false, error: 'Visible range did not settle on the requested bars', requested, expected, seen: value ?? null };

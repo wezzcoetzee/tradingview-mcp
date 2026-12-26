@@ -1,11 +1,13 @@
 import { getClient, getTargetInfo, evaluate, KNOWN_PATHS, cdpFetch, cdpBaseUrl, getCdpPort, parseCdpPort, setCdpPort, disconnect, resetAutoLaunchLatch } from '../connection.js';
 import { existsSync } from 'fs';
-import { execFile, execFileSync, execSync, spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { markAgentLaunched, quitTradingView, TV_BINARY_CANDIDATES, desktopLaunchEnv } from './ensure_tv.js';
 import { sleep, hiddenWindowNote, UNWRAP_FN } from './_page.js';
 import { LEGEND_TITLE } from '../wait.js';
+
+const execFileAsync = promisify(execFile);
 
 export async function healthCheck() {
   await getClient();
@@ -106,12 +108,25 @@ export async function uiState() {
       var widgetbar = document.querySelector('[data-name="widgetbar-wrap"]');
       ui.widgetbar = { open: !!(widgetbar && widgetbar.offsetWidth > 50) };
       ui.buttons = {};
+      ui.key_buttons = {};
+      var keyLabels = {
+        'add_to_chart': /add to chart/i, 'save_and_add': /save and add/i,
+        'update_on_chart': /update on chart/i, 'save': /^Save(Save)?$/,
+        'saved': /^Saved/, 'publish_script': /publish script/i,
+        'compile_errors': /error/i, 'unsaved_version': /unsaved version/i,
+      };
       var btns = document.querySelectorAll('button');
       var seen = {};
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
-        if (b.offsetParent === null || b.offsetWidth < 15) continue;
+        if (b.offsetParent === null) continue;
         var text = b.textContent.trim();
+        for (var k in keyLabels) {
+          if (keyLabels[k].test(text)) {
+            ui.key_buttons[k] = { text: text.substring(0, 40), disabled: b.disabled, visible: b.offsetWidth > 0 };
+          }
+        }
+        if (b.offsetWidth < 15) continue;
         var aria = b.getAttribute('aria-label') || '';
         var dn = b.getAttribute('data-name') || '';
         var label = text || aria || dn;
@@ -128,23 +143,6 @@ export async function uiState() {
         else if (rect.y > 750) region = 'bottom_bar';
         if (!ui.buttons[region]) ui.buttons[region] = [];
         ui.buttons[region].push({ label: label.substring(0, 40), disabled: b.disabled, x: Math.round(rect.x), y: Math.round(rect.y) });
-      }
-      ui.key_buttons = {};
-      var keyLabels = {
-        'add_to_chart': /add to chart/i, 'save_and_add': /save and add/i,
-        'update_on_chart': /update on chart/i, 'save': /^Save(Save)?$/,
-        'saved': /^Saved/, 'publish_script': /publish script/i,
-        'compile_errors': /error/i, 'unsaved_version': /unsaved version/i,
-      };
-      for (var i = 0; i < btns.length; i++) {
-        var b = btns[i];
-        if (b.offsetParent === null) continue;
-        var text = b.textContent.trim();
-        for (var k in keyLabels) {
-          if (keyLabels[k].test(text)) {
-            ui.key_buttons[k] = { text: text.substring(0, 40), disabled: b.disabled, visible: b.offsetWidth > 0 };
-          }
-        }
       }
       try {
         var chart = window.TradingViewApi._activeChartWidgetWV.value();
@@ -204,15 +202,18 @@ export async function launch({ port, kill_existing }: LaunchOptions = {}) {
 
   if (!tvPath) {
     try {
-      const cmd = platform === 'win32' ? 'where TradingView.exe' : 'which tradingview';
-      tvPath = execSync(cmd, { timeout: 3000 }).toString().trim().split('\n')[0];
+      const { stdout } = platform === 'win32'
+        ? await execFileAsync('where', ['TradingView.exe'], { timeout: 3000 })
+        : await execFileAsync('which', ['tradingview'], { timeout: 3000 });
+      tvPath = stdout.trim().split('\n')[0] || null;
       if (tvPath && !existsSync(tvPath)) tvPath = null;
     } catch { /* ignore */ }
   }
 
   if (!tvPath && platform === 'darwin') {
     try {
-      const found = execSync('mdfind "kMDItemFSName == TradingView.app" | head -1', { timeout: 5000 }).toString().trim();
+      const { stdout } = await execFileAsync('mdfind', ['kMDItemFSName == TradingView.app'], { timeout: 5000 });
+      const found = stdout.trim().split('\n')[0];
       if (found) {
         const candidate = `${found}/Contents/MacOS/TradingView`;
         if (existsSync(candidate)) tvPath = candidate;
@@ -227,11 +228,11 @@ export async function launch({ port, kill_existing }: LaunchOptions = {}) {
   if (killFirst && platform !== 'darwin') {
     try {
       if (platform === 'win32') {
-        execSync('taskkill /F /IM TradingView.exe', { timeout: 5000 });
+        await execFileAsync('taskkill', ['/F', '/IM', 'TradingView.exe'], { timeout: 5000, windowsHide: true });
       } else {
         // Match the binary with or without flags; -fx only matched a bare launch.
-        const pids = execFileSync('pgrep', ['-f', `^${escapeRegex(tvPath)}( |$)`], { timeout: 5000 })
-          .toString().trim().split('\n').filter(Boolean);
+        const { stdout } = await execFileAsync('pgrep', ['-f', `^${escapeRegex(tvPath)}( |$)`], { timeout: 5000 });
+        const pids = stdout.trim().split('\n').filter(Boolean);
         for (const pid of pids) {
           try { process.kill(Number(pid), 'SIGTERM'); } catch {}
         }
@@ -242,7 +243,7 @@ export async function launch({ port, kill_existing }: LaunchOptions = {}) {
 
   if (platform === 'darwin' && killFirst) {
     const script = fileURLToPath(new URL('../../scripts/launch_tv_debug_mac.sh', import.meta.url));
-    await promisify(execFile)('bash', [script, String(cdpPort)], { timeout: 60000, env: desktopLaunchEnv() });
+    await execFileAsync('bash', [script, String(cdpPort)], { timeout: 60000, env: desktopLaunchEnv() });
     const info = await probeCdp(cdpPort);
     if (!info) throw new Error(`TradingView launch script finished but CDP is unavailable on port ${cdpPort}`);
     setCdpPort(cdpPort);
@@ -259,8 +260,9 @@ export async function launch({ port, kill_existing }: LaunchOptions = {}) {
   child.once('error', (err) => { spawnError = err; });
   child.unref();
 
-  for (let i = 0; i < 15; i++) {
-    await sleep(1000);
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    await sleep(250);
     if (spawnError) throw new Error(`Failed to start TradingView (${tvPath}): ${spawnError.message}`);
     const info = await probeCdp(cdpPort);
     if (info) {

@@ -25,6 +25,7 @@ export interface CdpTarget {
 interface Connection {
   client: CdpClient;
   target: CdpTarget;
+  verifiedPaths: Set<string>;
   /** Send a CDP command with a deadline. Missing it drops the connection so the next call reconnects. */
   call: (method: string, params?: object, ms?: number) => Promise<JsonValue>;
 }
@@ -44,6 +45,7 @@ let current: Connection | null = null;
 let pendingConnect: Promise<Connection> | null = null;
 let preferredTargetId: string | null = null;
 let autoLaunchAttempted = false;
+let connectionGeneration = 0;
 
 export function resetAutoLaunchLatch() {
   autoLaunchAttempted = false;
@@ -153,6 +155,7 @@ export function pickChartTarget(targets: CdpTarget[], preferredId: string | null
 }
 
 export function setPreferredTargetId(id: string | null) {
+  if (id !== preferredTargetId) connectionGeneration++;
   preferredTargetId = id;
 }
 
@@ -167,9 +170,9 @@ async function findChartTarget(): Promise<CdpTarget | null> {
   return pickChartTarget(targets, preferredTargetId);
 }
 
-function drop(conn: Connection) {
+function drop(conn: Connection): Promise<void> {
   if (current === conn) current = null;
-  conn.client.close().catch(() => {});
+  return conn.client.close().catch(() => {});
 }
 
 async function openConnection(): Promise<Connection> {
@@ -192,9 +195,10 @@ async function openConnection(): Promise<Connection> {
   const conn: Connection = {
     client,
     target,
+    verifiedPaths: new Set(),
     call: (method, params = {}, ms = CALL_TIMEOUT_MS) =>
       withTimeout(send(method, params), ms, method).catch((err: unknown) => {
-        if (err instanceof TimeoutError) drop(conn);
+        if (err instanceof TimeoutError) void drop(conn);
         throw err;
       }),
   };
@@ -205,20 +209,19 @@ async function openConnection(): Promise<Connection> {
     if (current === conn) current = null;
   });
 
-  try {
-    await Promise.all([client.Runtime.enable(), client.Page.enable(), client.DOM.enable()]);
-  } catch (err) {
-    drop(conn);
-    throw err;
-  }
   return conn;
 }
 
 async function establish(): Promise<Connection> {
   for (let attempt = 1; ; attempt++) {
+    const gen = connectionGeneration;
     try {
       const conn = await openConnection();
-      if (current) drop(current);
+      if (gen !== connectionGeneration) {
+        void drop(conn);
+        continue;
+      }
+      if (current) void drop(current);
       current = conn;
       return conn;
     } catch (err) {
@@ -293,16 +296,18 @@ export async function evaluateAsync(expression: string) {
 }
 
 export async function disconnect() {
-  if (current) drop(current);
+  connectionGeneration++;
+  if (current) await drop(current);
 }
 
-// Each helper returns the expression string for a path after verifying it exists.
-
 async function verifyAndReturn(path: string, name: string) {
-  const exists = await evaluate(`typeof (${path}) !== 'undefined' && (${path}) !== null`);
+  const conn = await getConnection();
+  if (conn.verifiedPaths.has(path)) return path;
+  const exists = await evaluate(`(function(v){ return v !== undefined && v !== null; })(${path})`);
   if (!exists) {
     throw new Error(`${name} not available at ${path}`);
   }
+  conn.verifiedPaths.add(path);
   return path;
 }
 

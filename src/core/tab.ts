@@ -46,6 +46,16 @@ async function pressShortcut(key: string, code: string, windowsVirtualKeyCode: n
   await c.Input.dispatchKeyEvent({ type: 'keyUp', key, code });
 }
 
+async function activateTarget(target: TabList['tabs'][number], idx: number) {
+  try {
+    await cdpFetch(`/json/activate/${target.id}`);
+  } catch (e) {
+    throw new Error(`Failed to activate tab ${idx}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  setPreferredTargetId(target.id);
+  await disconnect();
+}
+
 export async function newTab() {
   // TradingView Desktop opens tabs through its own UI, which does not render while hidden.
   if (await evaluate('document.hidden')) {
@@ -61,8 +71,9 @@ export async function newTab() {
   }
   const opened = after.tabs.find(t => !before.tabs.some(b => b.id === t.id));
   if (!opened) throw new Error('A tab opened but could not be identified');
-  await switchTab({ index: opened.index });
-  return { ...(await list()), action: 'new_tab_opened', tabs_before: before.tab_count, new_tab: { ...opened, active: true } };
+  await activateTarget(opened, opened.index);
+  const tabs = after.tabs.map(t => ({ ...t, active: t.id === opened.id }));
+  return { success: true, tab_count: tabs.length, tabs, action: 'new_tab_opened', tabs_before: before.tab_count, new_tab: { ...opened, active: true } };
 }
 
 export async function closeTab() {
@@ -96,12 +107,6 @@ export async function switchTab({ index }: { index?: unknown } = {}) {
   }
 
   const target = tabs.tabs[idx];
-  try {
-    await cdpFetch(`/json/activate/${target.id}`);
-  } catch (e) {
-    throw new Error(`Failed to activate tab ${idx}: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  setPreferredTargetId(target.id);
-  await disconnect();
+  await activateTarget(target, idx);
   return { success: true, action: 'switched', index: idx, tab_id: target.id, chart_id: target.chart_id };
 }

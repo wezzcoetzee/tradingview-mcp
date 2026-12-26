@@ -136,6 +136,17 @@ array.push(a, 2)
 x = array.get(b, 3)`);
     assert.equal(diags.length, 1);
   });
+
+  it('ignores commented-out strategy calls and array mutations', () => {
+    const diags = analyze(`//@version=6
+indicator("Test")
+// strategy.entry("Long", strategy.long)
+a = array.from(1)
+// array.push(a, 2)
+x = array.get(a, 3)`);
+    assert.equal(diags.length, 1);
+    assert.ok(diags[0].message.includes('out of bounds'));
+  });
 });
 
 describe('pine_check — server response handling', () => {

@@ -45,7 +45,7 @@ export async function setInputs({ entity_id, inputs: inputsRaw, _deps }: SetInpu
       try { info = apiStudy.getInputsInfo() || []; } catch(e) {}
       var availableKeys = info.map(function(i) { return i.id; });
 
-      var lowerMap = {};
+      var lowerMap = Object.create(null);
       for (var lk = 0; lk < availableKeys.length; lk++) {
         lowerMap[availableKeys[lk].toLowerCase()] = availableKeys[lk];
       }
@@ -60,10 +60,12 @@ export async function setInputs({ entity_id, inputs: inputsRaw, _deps }: SetInpu
         var wanted = overrideKeys[ok];
         var actual = availableKeys.indexOf(wanted) >= 0 ? wanted : lowerMap[wanted.toLowerCase()];
         if (!actual) { unknownKeys.push(wanted); continue; }
-        var node = inputsTree && inputsTree[actual];
+        var node = inputsTree && Object.prototype.hasOwnProperty.call(inputsTree, actual) ? inputsTree[actual] : null;
         if (node && typeof node.setValue === 'function') {
           node.setValue(overrides[wanted]);
           updatedKeys[actual] = overrides[wanted];
+        } else {
+          unknownKeys.push(wanted);
         }
       }
 

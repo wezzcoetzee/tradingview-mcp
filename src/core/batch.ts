@@ -121,9 +121,11 @@ export async function batchRun({ symbols, timeframes, action, delay_ms, ohlcv_co
             const seen = ready.value ? `${ready.value.symbol} ${ready.value.resolution}` : 'unknown';
             throw new Error(`Chart did not reach ${symbol}${tf ? ` ${tf}` : ''} (last seen: ${seen})`);
           }
-          await sleep(delay);
+          if (delay > 0) await sleep(delay);
 
-          const seen: { symbol: string; resolution: string } = await evaluate(CHART_STATE);
+          const seen: { symbol: string; resolution: string } = (delay === 0 && ready.value?.symbol && ready.value?.resolution)
+            ? ready.value
+            : await evaluate(CHART_STATE);
           if (!seen || !identityMatches(seen.symbol, symbol) || !resolutionMatches(seen.resolution, tf ?? original.resolution)) throw new Error('Chart identity changed before capture');
           combo.symbol = seen.symbol;
           combo.timeframe = seen.resolution;
@@ -172,7 +174,9 @@ export async function batchRun({ symbols, timeframes, action, delay_ms, ohlcv_co
     try {
       await setChart(original.symbol, original.resolution);
       const ready = await waitForChartReady(original.symbol, original.resolution, undefined, { evaluate });
-      const seen: { symbol: string; resolution: string } = await evaluate(CHART_STATE);
+      const seen: { symbol: string; resolution: string } = (ready.value?.symbol && ready.value?.resolution)
+        ? ready.value
+        : await evaluate(CHART_STATE);
       restoration.symbol_timeframe = ready.ok && !!seen && identityMatches(seen.symbol, original.symbol) && resolutionMatches(seen.resolution, original.resolution);
       if (!restoration.symbol_timeframe) throw new Error('Original symbol/timeframe did not settle');
       if (original.range && Number.isFinite(original.range.from) && Number.isFinite(original.range.to)) {

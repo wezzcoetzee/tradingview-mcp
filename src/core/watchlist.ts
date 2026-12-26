@@ -1,18 +1,16 @@
 import { evaluate, getClient } from '../connection.js';
+import { waitFor } from '../wait.js';
 import { sleep, type WithDeps } from './_page.js';
 
 export async function get({ _deps }: WithDeps = {}) {
   const symbols = await (_deps?.evaluate || evaluate)(`
     (function() {
-      try {
-        var rightArea = document.querySelector('[class*="layout__area--right"]');
-        if (!rightArea || rightArea.offsetWidth < 50) return { symbols: [], source: 'panel_closed' };
-      } catch(e) {}
+      var container = document.querySelector('[class*="layout__area--right"]');
+      if (!container) return { symbols: [], source: 'no_container' };
+      if (container.offsetWidth < 50) return { symbols: [], source: 'panel_closed' };
 
       var results = [];
       var seen = {};
-      var container = document.querySelector('[class*="layout__area--right"]');
-      if (!container) return { symbols: [], source: 'no_container' };
 
       var symbolEls = container.querySelectorAll('[data-symbol-full]');
       for (var i = 0; i < symbolEls.length; i++) {
@@ -66,6 +64,33 @@ export function symbolMatches(requested: string, listed: string): boolean {
   return (!want.includes(':') || !have.includes(':')) && ticker(want) === ticker(have);
 }
 
+const CLICK_ADD_SYMBOL_BUTTON = `
+  (function() {
+    var selectors = [
+      '[data-name="add-symbol-button"]',
+      '[aria-label="Add symbol"]',
+      '[aria-label*="Add symbol"]',
+      'button[class*="addSymbol"]',
+    ];
+    for (var s = 0; s < selectors.length; s++) {
+      var btn = document.querySelector(selectors[s]);
+      if (btn && btn.offsetParent !== null) { btn.click(); return { found: true, selector: selectors[s] }; }
+    }
+    var container = document.querySelector('[class*="layout__area--right"]');
+    if (container) {
+      var buttons = container.querySelectorAll('button');
+      for (var i = 0; i < buttons.length; i++) {
+        var ariaLabel = buttons[i].getAttribute('aria-label') || '';
+        if (/add.*symbol/i.test(ariaLabel) || buttons[i].textContent.trim() === '+') {
+          buttons[i].click();
+          return { found: true, method: 'fallback' };
+        }
+      }
+    }
+    return { found: false };
+  })()
+`;
+
 export async function add({ symbol }: { symbol: string }) {
   const c = await getClient();
 
@@ -77,71 +102,55 @@ export async function add({ symbol }: { symbol: string }) {
       var isActive = btn.getAttribute('aria-pressed') === 'true'
         || btn.classList.toString().indexOf('Active') !== -1
         || btn.classList.toString().indexOf('active') !== -1;
-      if (!isActive) { btn.click(); return { opened: true }; }
-      return { opened: false };
+      if (!isActive) { btn.click(); return { opened: true, clickedAdd: false }; }
+      var addRes = ${CLICK_ADD_SYMBOL_BUTTON};
+      return { opened: false, clickedAdd: addRes.found };
     })()
   `);
 
   if (panelState?.error) throw new Error(panelState.error);
-  if (panelState?.opened) await sleep(500);
 
-  const addClicked = await evaluate(`
-    (function() {
-      var selectors = [
-        '[data-name="add-symbol-button"]',
-        '[aria-label="Add symbol"]',
-        '[aria-label*="Add symbol"]',
-        'button[class*="addSymbol"]',
-      ];
-      for (var s = 0; s < selectors.length; s++) {
-        var btn = document.querySelector(selectors[s]);
-        if (btn && btn.offsetParent !== null) { btn.click(); return { found: true, selector: selectors[s] }; }
-      }
-      var container = document.querySelector('[class*="layout__area--right"]');
-      if (container) {
-        var buttons = container.querySelectorAll('button');
-        for (var i = 0; i < buttons.length; i++) {
-          var ariaLabel = buttons[i].getAttribute('aria-label') || '';
-          if (/add.*symbol/i.test(ariaLabel) || buttons[i].textContent.trim() === '+') {
-            buttons[i].click();
-            return { found: true, method: 'fallback' };
-          }
-        }
-      }
-      return { found: false };
-    })()
-  `);
-
-  if (!addClicked?.found) throw new Error('Add symbol button not found in watchlist panel');
-  await sleep(300);
+  if (!panelState?.clickedAdd) {
+    const { ok: addFound } = await waitFor<{ found: boolean }>(
+      CLICK_ADD_SYMBOL_BUTTON,
+      (r) => r.found,
+      { timeout: 3000, interval: 100 },
+    );
+    if (!addFound) throw new Error('Add symbol button not found in watchlist panel');
+  }
 
   // Only type if the focused element is a text input inside the watchlist panel or a dialog
-  const inputFocused = await evaluate(`
+  const { ok: inputFocused } = await waitFor<boolean>(`
     (function() {
       var el = document.activeElement;
       if (!el || el.tagName !== 'INPUT') return false;
       return !!el.closest('[class*="layout__area--right"], [role="dialog"]');
     })()
-  `);
+  `, Boolean, { timeout: 2000, interval: 80 });
   if (!inputFocused) {
     return { success: false, symbol, error: 'Watchlist search input is not focused; nothing was typed' };
   }
 
   await c.Input.insertText({ text: symbol });
-  await sleep(500);
+  await sleep(400);
 
   await c.Input.dispatchKeyEvent({ type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await c.Input.dispatchKeyEvent({ type: 'keyUp', key: 'Enter', code: 'Enter' });
-  await sleep(300);
+  await sleep(150);
 
   await c.Input.dispatchKeyEvent({ type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await c.Input.dispatchKeyEvent({ type: 'keyUp', key: 'Escape', code: 'Escape' });
 
-  await sleep(500);
-  const { symbols } = await get();
-  if (!symbols.some((s: { symbol: string }) => symbolMatches(symbol, s.symbol))) {
-    return { success: false, symbol, error: 'Symbol not found in the watchlist after adding' };
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    const { symbols } = await get();
+    if (symbols.some((s: { symbol: string }) => symbolMatches(symbol, s.symbol))) {
+      return { success: true, symbol, action: 'added' };
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      return { success: false, symbol, error: 'Symbol not found in the watchlist after adding' };
+    }
+    await sleep(Math.min(150, left));
   }
-
-  return { success: true, symbol, action: 'added' };
 }

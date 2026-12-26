@@ -42,8 +42,9 @@ export function configureDialog(request: AlertRequest, submit = false) {
   if (chart.symbol() !== request.expected_symbol || chart.resolution() !== request.resolution) {
     return { ok: false, error: 'Active chart identity changed or requested resolution differs from chart' };
   }
+  const controls = [...dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')];
   const labelled = (name: string) => {
-    const matches = [...dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')]
+    const matches = controls
       .filter(el => el.getAttribute('aria-label') === name || [...(el.labels || [])].some(label => label.textContent?.trim() === name));
     return matches.length === 1 ? matches[0] : undefined;
   };
@@ -146,12 +147,13 @@ export async function create(options: CreateOptions, deps: Partial<CreateIO> = {
   try {
     const submitted = await configure(true);
     if (!submitted?.ok) return { success: false, status: 'refused', error: submitted?.error ?? 'Cannot submit alert dialog', requested: request, submitted: false };
+    const beforeIds = new Set(before.alerts.map(old => String(old.alert_id)));
     let after = before;
     for (let attempt = 0; attempt < 6; attempt++) {
       await io.sleep(500);
       after = await io.list();
       if (after.error) continue;
-      const candidates = after.alerts.filter(alert => !before.alerts.some(old => String(old.alert_id) === String(alert.alert_id)));
+      const candidates = after.alerts.filter(alert => !beforeIds.has(String(alert.alert_id)));
       if (candidates.length > 1) return { success: false, status: 'unverified', submitted: true, error: 'Multiple new alerts; cannot attribute creation. Do not retry automatically.', requested: request };
       if (candidates.length === 1) {
         const alert = candidates[0];
@@ -173,7 +175,7 @@ export async function list() {
   // Use pricealerts REST API — returns structured data with alert_id, symbol, price, conditions
   const result = await evaluateAsync(`
     fetch('https://pricealerts.tradingview.com/list_alerts', { credentials: 'include' })
-      .then(function(r) { return r.json(); })
+      .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(data) {
         if (data.s !== 'ok' || !Array.isArray(data.r)) return { alerts: [], error: data.errmsg || 'Unexpected response' };
         return {
@@ -217,7 +219,7 @@ async function postDeleteAlerts(ids: AlertId[]) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ payload: { alert_ids: ${JSON.stringify(ids)} } }),
     })
-      .then(function(r) { return r.json(); })
+      .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(data) { return { ok: data.s === 'ok', error: data.s === 'ok' ? undefined : (data.errmsg || 'Unexpected response') }; })
       .catch(function(e) { return { ok: false, error: e.message }; })
   `);

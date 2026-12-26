@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 const SKILLS_DIR = new URL('../skills/', import.meta.url);
+let cachedDefaultSkills: Skill[] | null = null;
 
 export interface Skill {
   name: string;
@@ -23,9 +24,12 @@ export function parseSkill(markdown: string, fallbackName: string): Skill {
 
 /** One skill per skills/<dir>/SKILL.md. */
 export function loadSkills(dir: URL = SKILLS_DIR): Skill[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
+  if (dir === SKILLS_DIR && cachedDefaultSkills) return cachedDefaultSkills;
+  const skills = readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(new URL(`${entry.name}/SKILL.md`, dir)))
     .map(entry => parseSkill(readFileSync(new URL(`${entry.name}/SKILL.md`, dir), 'utf8'), entry.name));
+  if (dir === SKILLS_DIR) cachedDefaultSkills = skills;
+  return skills;
 }
 
 export function registerSkillPrompts(server: McpServer, skills: Skill[] = loadSkills()) {

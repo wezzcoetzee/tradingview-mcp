@@ -76,6 +76,7 @@ describe('waitForChartReady', () => {
     assert.ok(legendMatches({ ...zec, legend: 'ZECUSD' }));
     assert.ok(legendMatches({ ...zec, legend: null }));
     assert.ok(!legendMatches({ ...zec, legend: 'SOL / TetherUS' }));
+    assert.ok(!legendMatches({ symbol: 'COINBASE:', description: '', legend: 'SOL / TetherUS' }));
   });
 
   it('matches symbols and resolutions loosely', () => {
