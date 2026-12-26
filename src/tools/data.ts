@@ -19,7 +19,7 @@ export function registerDataTools(server: McpServer) {
 
   defineTool(server, {
     name: 'data_get_indicator',
-    description: 'Get indicator/study info and input values',
+    description: 'Get indicator/study visibility and its inputs as {id, name, type, value}. Use the ids with indicator_set_inputs.',
     inputSchema: {
       entity_id: z.string().describe('Study entity ID (from chart_get_state)'),
     },

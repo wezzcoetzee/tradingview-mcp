@@ -12,13 +12,13 @@ function makeEvaluate(impl: (expr: string) => unknown) {
 
 describe('setInputs', () => {
   it('applies overrides and returns updated and available inputs', async () => {
-    const evaluate = makeEvaluate(() => ({ updated_inputs: { length: 50 }, available_inputs: ['length', 'source'] }));
+    const evaluate = makeEvaluate(() => ({ updated_inputs: { length: 50 }, available_inputs: [{ id: 'length' }, { id: 'source' }] }));
 
     const result = await setInputs({ entity_id: 'pine1', inputs: { length: 50 }, _deps: { evaluate } });
 
     assert.equal(result.success, true);
     assert.deepEqual(result.updated_inputs, { length: 50 });
-    assert.deepEqual(result.available_inputs, ['length', 'source']);
+    assert.deepEqual(result.available_inputs, [{ id: 'length' }, { id: 'source' }]);
   });
 
   it('throws when entity_id is missing', async () => {
@@ -45,7 +45,7 @@ describe('setInputs', () => {
   it('always includes available_inputs even when no override matched', async () => {
     const evaluate = makeEvaluate(() => ({
       updated_inputs: {},
-      available_inputs: ['length', 'source'],
+      available_inputs: [{ id: 'length' }, { id: 'source' }],
       unknown_keys: ['typo_key'],
     }));
 
@@ -55,7 +55,7 @@ describe('setInputs', () => {
     assert.match(result.error ?? '', /No inputs were updated/);
     assert.deepEqual(result.unknown_keys, ['typo_key']);
     assert.ok(Array.isArray(result.available_inputs), 'available_inputs should be an array');
-    assert.ok(result.available_inputs.includes('length'), 'should list discovered keys for debugging');
+    assert.ok(result.available_inputs.some((i) => i.id === 'length'), 'should list discovered keys for debugging');
   });
 
   it('throws when the CDP expression returns an error field', async () => {
@@ -74,7 +74,7 @@ describe('setInputs — injected expression contract', () => {
     let capturedExpr = '';
     const evaluate = (expr: string) => {
       capturedExpr = expr;
-      return Promise.resolve({ updated_inputs: { length: 50 }, available_inputs: ['length', 'source'] });
+      return Promise.resolve({ updated_inputs: { length: 50 }, available_inputs: [{ id: 'length' }, { id: 'source' }] });
     };
 
     await setInputs({ entity_id: 'x', inputs: { length: 50 }, _deps: { evaluate } });
@@ -130,5 +130,41 @@ describe('getIndicator', () => {
       () => getIndicator({ entity_id: 'ghost', _deps: { evaluate } }),
       /Study not found/,
     );
+  });
+});
+
+describe('input metadata', () => {
+  const values: Record<string, unknown> = { in_0: 14, in_1: 'close' };
+  const study = {
+    isVisible: () => true,
+    getInputValues: () => Object.entries(values).map(([id, value]) => ({ id, value })),
+    getInputsInfo: () => [
+      { id: 'in_0', name: 'RSI Length', type: 'integer' },
+      { id: 'in_1', name: 'Source', type: 'source' },
+    ],
+    _study: {
+      properties: () => ({
+        childs: () => ({
+          inputs: { childs: () => ({ in_0: { setValue: (v: unknown) => { values.in_0 = v; } } }) },
+        }),
+      }),
+    },
+  };
+  const chart = { getStudyById: () => study };
+  const window = { TradingViewApi: { _activeChartWidgetWV: { value: () => chart } } };
+  const evaluate = async (expr: string) => new Function('window', `return ${expr.trim()}`)(window);
+
+  it('labels opaque Pine input ids with their name and type', async () => {
+    const set = await setInputs({ entity_id: 'pine', inputs: { in_0: 21 }, _deps: { evaluate } });
+    assert.deepEqual(set.available_inputs, [
+      { id: 'in_0', name: 'RSI Length', type: 'integer' },
+      { id: 'in_1', name: 'Source', type: 'source' },
+    ]);
+
+    const { inputs } = await getIndicator({ entity_id: 'pine', _deps: { evaluate } });
+    assert.deepEqual(inputs, [
+      { id: 'in_0', name: 'RSI Length', type: 'integer', value: 21 },
+      { id: 'in_1', name: 'Source', type: 'source', value: 'close' },
+    ]);
   });
 });

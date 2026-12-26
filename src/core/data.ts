@@ -258,7 +258,12 @@ export async function getIndicator({ entity_id, _deps }: GetIndicatorParams) {
       if (!study) return { error: 'Study not found: ' + ${safeString(entity_id)} };
       var result = { inputs: null, visible: null };
       try { result.visible = study.isVisible(); } catch(e) {}
-      result.inputs = resolveStudyInputs(study);
+      var info = {};
+      try { study.getInputsInfo().forEach(function(i) { info[i.id] = i; }); } catch(e) {}
+      result.inputs = resolveStudyInputs(study).map(function(inp) {
+        var meta = info[inp.id] || {};
+        return { id: inp.id, name: meta.name, type: meta.type, value: inp.value };
+      });
       return result;
     })()
   `);
