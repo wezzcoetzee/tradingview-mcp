@@ -2,12 +2,14 @@ import { safeString } from '../connection.js';
 import { parseJsonObject } from './json.js';
 import { CHART_API, resolveDeps as _resolve, type WithDeps } from './_page.js';
 
+export interface InputInfo { id: string; name?: string; type?: string }
+
 export interface SetInputsResult {
   success: boolean;
   entity_id: string;
   error?: string;
   updated_inputs?: Record<string, unknown>;
-  available_inputs: string[];
+  available_inputs: InputInfo[];
   unknown_keys?: string[];
 }
 
@@ -65,7 +67,7 @@ export async function setInputs({ entity_id, inputs: inputsRaw, _deps }: SetInpu
         }
       }
 
-      return { updated_inputs: updatedKeys, available_inputs: availableKeys, unknown_keys: unknownKeys };
+      return { updated_inputs: updatedKeys, available_inputs: info.map(function(i) { return { id: i.id, name: i.name, type: i.type }; }), unknown_keys: unknownKeys };
     })()
   `);
 
@@ -75,7 +77,7 @@ export async function setInputs({ entity_id, inputs: inputsRaw, _deps }: SetInpu
     return {
       success: false,
       entity_id,
-      error: 'No inputs were updated. Check available_inputs for valid names.',
+      error: 'No inputs were updated. Use an id from available_inputs.',
       available_inputs: result.available_inputs,
       ...unknown,
     };

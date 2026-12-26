@@ -9,7 +9,7 @@ export function registerIndicatorTools(server: McpServer) {
     description: 'Change indicator/study input values (e.g., length, source, period)',
     inputSchema: {
       entity_id: z.string().describe('Entity ID of the study (from chart_get_state)'),
-      inputs: z.string().describe('JSON string of input overrides, e.g. \'{"length": 50, "source": "close"}\'. Keys are input IDs, values are the new values.'),
+      inputs: z.string().describe('JSON string of input overrides, e.g. \'{"length": 50, "source": "close"}\'. Keys are input IDs (Pine inputs are in_0, in_1, ...; data_get_indicator lists each id with its name, type and current value).'),
     },
     annotations: IDEMPOTENT_WRITE,
     run: ({ entity_id, inputs }) => core.setInputs({ entity_id, inputs }),
