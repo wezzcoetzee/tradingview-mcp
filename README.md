@@ -368,7 +368,7 @@ Launch scripts and `tv_launch` auto-detect TradingView. If auto-detection fails:
 |----------|-----------------|
 | **Mac** | `/Applications/TradingView.app/Contents/MacOS/TradingView` |
 | **Windows** | `%LOCALAPPDATA%\TradingView\TradingView.exe`, `%PROGRAMFILES%\WindowsApps\TradingView*\TradingView.exe` |
-| **Linux** | `/opt/TradingView/tradingview`, `~/.local/share/TradingView/TradingView`, `/snap/tradingview/current/tradingview` |
+| **Linux** | `/opt/TradingView/tradingview`, `~/.local/share/TradingView/TradingView`, `/snap/tradingview/current/tradingview`; Flatpak `com.tradingview.tradingview` (launch script only, not `tv_launch`) |
 
 The key flag: `--remote-debugging-port=9222`
 
