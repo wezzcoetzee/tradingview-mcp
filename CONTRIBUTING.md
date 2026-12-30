@@ -19,7 +19,7 @@ This tool is a **local bridge** between Claude Code and the TradingView Desktop 
 
 Contributions **must not** add features that:
 
-- **Connect directly to TradingView's servers** — all data access must go through the locally running Desktop app via CDP
+- **Add new connections to TradingView's servers** — data access must go through the locally running Desktop app via CDP, apart from the [existing requests](README.md#requests-to-tradingviews-servers)
 - **Bypass authentication or subscription restrictions** — this tool requires a valid TradingView account and subscription
 - **Scrape, cache, or redistribute market data** — no data storage, no databases, no export-to-CSV of price data
 - **Enable automated trading or order execution** — this is a chart reading/development tool, not a trading bot framework

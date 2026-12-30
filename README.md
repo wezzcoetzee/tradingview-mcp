@@ -9,20 +9,31 @@ Personal AI assistant for your TradingView Desktop charts. Connects Claude Code 
 > **Requires a valid TradingView subscription.** This tool does not bypass or circumvent any TradingView paywall or access control. It reads from and controls the TradingView Desktop app already running on your machine.
 
 > [!NOTE]
-> **All data processing occurs locally on your machine.** No TradingView data is transmitted, stored, or redistributed externally by this tool.
+> **Chart data is read and processed on your machine.** A few tools also send requests to TradingView's own servers. See [Requests to TradingView's servers](#requests-to-tradingviews-servers).
 
 > [!CAUTION]
 > This tool accesses undocumented internal TradingView APIs via the Electron debug interface. These can change or break without notice in any TradingView update. Pin your TradingView Desktop version if stability matters to you.
 
 ## How It Works (and why it's safe to run)
 
-This tool does not connect to TradingView's servers, modify any TradingView files, or intercept any network traffic. It communicates exclusively with your locally running TradingView Desktop instance via Chrome DevTools Protocol (CDP) — a standard debugging interface built into all Chromium/Electron applications by Google, including VS Code, Slack, and Discord.
+This tool does not modify any TradingView files or intercept any network traffic. It works mainly through your locally running TradingView Desktop instance via Chrome DevTools Protocol (CDP) — a standard debugging interface built into all Chromium/Electron applications by Google, including VS Code, Slack, and Discord.
 
-The debug port is disabled by default and must be explicitly enabled by you using a standard Chromium flag (`--remote-debugging-port=9222`). Nothing happens without that deliberate step.
+The debug port is disabled by default and must be explicitly enabled by you using a standard Chromium flag (`--remote-debugging-port=9222`). Without that deliberate step, the tool can't reach the app.
+
+### Requests to TradingView's servers
+
+These features call TradingView's servers instead of only reading the app:
+
+| Feature | Host | Sent from | What is sent |
+|---|---|---|---|
+| Symbol search | `symbol-search.tradingview.com` | This tool, without your login | Your search text and filters |
+| `pine_check` | `pine-facade.tradingview.com` | This tool, without your login | The full Pine Script source you check |
+| Listing and opening saved scripts | `pine-facade.tradingview.com` | The TradingView app, with your login | The script's ID and version |
+| Listing and deleting alerts, and confirming new ones | `pricealerts.tradingview.com` | The TradingView app, with your login | The IDs of alerts to delete |
 
 ## What This Tool Does Not Do
 
-- Connect to TradingView's servers or APIs
+- Connect to TradingView's servers beyond the [requests listed above](#requests-to-tradingviews-servers)
 - Store, transmit, or redistribute any market data
 - Work without a valid TradingView subscription and installed Desktop app
 - Bypass any TradingView paywall or access restriction
@@ -411,7 +422,7 @@ This tool is an independent MCP server that connects to Claude Code via the stan
 
 This project is provided **for personal, educational, and research purposes only**.
 
-**How this tool works:** This tool uses the Chrome DevTools Protocol (CDP), a standard debugging interface built into all Chromium-based applications by Google. It does not reverse engineer any proprietary TradingView protocol, connect to TradingView's servers, or bypass any access controls. The debug port must be explicitly enabled by the user via a standard Chromium command-line flag (`--remote-debugging-port=9222`).
+**How this tool works:** This tool uses the Chrome DevTools Protocol (CDP), a standard debugging interface built into all Chromium-based applications by Google. Some features also send [requests to TradingView's servers](#requests-to-tradingviews-servers). It does not reverse engineer any proprietary TradingView protocol or bypass any access controls. The debug port must be explicitly enabled by the user via a standard Chromium command-line flag (`--remote-debugging-port=9222`).
 
 By using this software, you acknowledge and agree that:
 
@@ -423,7 +434,7 @@ By using this software, you acknowledge and agree that:
    - Circumventing TradingView's access controls or subscription restrictions
    - Performing automated trading or algorithmic decision-making using extracted data
    - Violating the intellectual property rights of Pine Script indicator authors
-   - Connecting to TradingView's servers or infrastructure (all access is via the locally running Desktop app)
+   - Connecting to TradingView's servers or infrastructure beyond the [requests listed above](#requests-to-tradingviews-servers)
 5. The streaming functionality monitors your locally running TradingView Desktop instance only. It does not connect to TradingView's servers or extract data from TradingView's infrastructure.
 6. Market data accessed through this tool remains subject to exchange and data provider licensing terms. **Do not redistribute, store, or commercially exploit any data obtained through this tool.**
 7. This tool accesses internal, undocumented TradingView application interfaces that may change or break at any time without notice.
