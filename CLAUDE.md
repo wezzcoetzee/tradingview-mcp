@@ -149,6 +149,8 @@ These tools can return large payloads. Follow these rules to avoid context bloat
 
 ## Architecture
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the parts, constraints and decisions.
+
 ```
 Claude Code ←→ MCP Server (stdio) ←→ CDP (127.0.0.1:9222, override with TV_CDP_PORT) ←→ TradingView Desktop (Electron)
 ```
