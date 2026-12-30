@@ -85,7 +85,7 @@ Use the `tv_health_check` tool. Expected response:
 }
 ```
 
-If `cdp_connected: false`, TradingView is not running with `--remote-debugging-port=9222`.
+If it returns `success: false` with an `error` and a `hint`, TradingView is not reachable with `--remote-debugging-port=9222`.
 
 ## Step 6: Install CLI (Optional)
 
@@ -102,7 +102,7 @@ Then `tv status`, `tv quote`, `tv pine compile`, etc. work from anywhere.
 
 | Problem | Solution |
 |---------|----------|
-| `cdp_connected: false` | Launch TradingView with `--remote-debugging-port=9222` |
+| `tv_health_check` returns `success: false` | Launch TradingView with `--remote-debugging-port=9222` |
 | `ECONNREFUSED` | TradingView isn't running or port 9222 is blocked |
 | MCP server fails to start, `bun: command not found` | Re-run `claude mcp add` using the absolute bun path from `which bun` |
 | MCP server not showing in Claude Code | Run `claude mcp list`, check `~/.claude.json` syntax, restart Claude Code |

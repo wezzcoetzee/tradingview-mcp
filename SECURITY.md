@@ -37,4 +37,5 @@ Some capabilities are powerful enough that they're disabled by default and must 
 
 | Env var | Default | What it unlocks | Risk |
 |---|---|---|---|
+| `TRADINGVIEW_MCP_CONFIRM_EVAL` | unset | Second switch: `ui_evaluate` calls throw unless this is also `1` | Same as below |
 | `TRADINGVIEW_MCP_ALLOW_EVAL` | unset | Registers `ui_evaluate`, which runs caller-supplied JavaScript in the TradingView page context via CDP | Bypasses all input sanitization. Prompt-injected content (chart data, page DOM, user text) reaching this tool can exfiltrate session cookies, place trades, or pivot to other CDP-attached pages. Only enable when every input source is trusted. |
