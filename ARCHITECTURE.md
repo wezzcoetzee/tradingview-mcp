@@ -58,8 +58,8 @@ If nothing is listening on the debug port, the first such failure launches Tradi
 
 ## Boundaries and constraints
 
-- **Caller strings and numbers go into page code only through `safeString()` and `requireFinite()`.** Page code is built as text, so raw interpolation is script injection inside a logged-in session, and a `NaN` can be saved to the user's cloud layout.
-- **An action reports success only after reading the state back.** TradingView calls often return before they take effect, or do nothing without an error.
+- **Caller strings and numbers are escaped or checked before they go into page code**: `safeString()` or `JSON.stringify` for text, `requireFinite()` for numbers. Page code is built as text, so raw interpolation is script injection inside a logged-in session, and a `NaN` can be saved to the user's cloud layout.
+- **An action should report success only after reading the state back.** TradingView calls often return before they take effect, or do nothing without an error. Not every action checks yet (`draw_clear`, `layout_switch` and raw keyboard or mouse input do not), so don't copy those.
 - **The chart is shared, mutable state.** The user and every tool call act on the same window, and core does not serialise calls. Batch, history and snapshot operations check the chart's identity or restore it for this reason.
 - **The DOM is stale while the window is hidden** (screen locked or minimized): TradingView stops repainting. Trust the chart API; screenshots then render from the chart model.
 - **Not every request stays local.** Symbol search and `pine_check` call TradingView from the Bun process. Listing and opening saved scripts, and listing and deleting alerts, call TradingView from inside the page with the user's cookies.

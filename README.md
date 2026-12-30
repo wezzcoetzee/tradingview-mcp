@@ -76,7 +76,7 @@ Gives your AI assistant eyes and hands on your own chart:
 - **Screenshots** — capture chart state for AI visual analysis
 - **Multi-pane layouts** — set up 2x2, 3x1, etc. grids with different symbols per pane
 - **Monitor your chart** — stream JSONL from your locally running chart for local monitoring scripts
-- **CLI access** — every MCP tool is also a `tv` CLI command, pipe-friendly with JSON output
+- **CLI access** — nearly every MCP tool has a `tv` CLI command, pipe-friendly with JSON output
 - **Launch TradingView** — auto-detect and launch with debug mode from any platform
 
 ## Install with Claude Code
@@ -153,7 +153,7 @@ Ask Claude: *"Use tv_health_check to verify TradingView is connected"*
 
 ## CLI
 
-Every MCP tool is also accessible as a `tv` CLI command. All output is JSON for piping with `jq`.
+Nearly every MCP tool has a `tv` CLI command (`tv_quit` and `replay_jump` do not). All output is JSON for piping with `jq`.
 
 ```bash
 # Install globally (optional)
@@ -183,7 +183,7 @@ tv stream quote | jq '.close'      # monitor price changes
 tv status / launch / state / symbol / timeframe / type / info / search
 tv quote / ohlcv / values
 tv data lines/labels/tables/boxes/strategy/trades/equity/depth/indicator
-tv pine get/set/compile/analyze/check/save/new/open/list/errors/console
+tv pine get/set/compile/raw-compile/analyze/check/save/new/open/list/errors/console
 tv draw shape/list/get/remove/clear
 tv alert list/create/delete
 tv watch session
@@ -196,6 +196,9 @@ tv replay start/step/stop/status/autoplay/trade
 tv stream quote/bars/values/lines/labels/tables/all
 tv ui click/keyboard/hover/scroll/find/eval/type/panel/fullscreen/mouse
 tv screenshot / discover / ui-state / range / scroll
+tv analysis series/snapshot
+tv history load/page
+tv batch
 ```
 
 ## Streaming
@@ -378,7 +381,7 @@ Launch scripts and `tv_launch` auto-detect TradingView. If auto-detection fails:
 | Platform | Common Locations |
 |----------|-----------------|
 | **Mac** | `/Applications/TradingView.app/Contents/MacOS/TradingView` |
-| **Windows** | `%LOCALAPPDATA%\TradingView\TradingView.exe`, `%PROGRAMFILES%\WindowsApps\TradingView*\TradingView.exe` |
+| **Windows** | `%LOCALAPPDATA%\TradingView\TradingView.exe`, `%PROGRAMFILES%\TradingView\TradingView.exe`; `%PROGRAMFILES%\WindowsApps\TradingView*\TradingView.exe` (launch script only, not `tv_launch`) |
 | **Linux** | `/opt/TradingView/tradingview`, `~/.local/share/TradingView/TradingView`, `/snap/tradingview/current/tradingview`; Flatpak `com.tradingview.tradingview` (launch script only, not `tv_launch`) |
 
 The key flag: `--remote-debugging-port=9222`
