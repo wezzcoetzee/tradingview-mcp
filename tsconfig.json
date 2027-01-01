@@ -3,6 +3,7 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "types": ["bun", "node"],
     "allowImportingTsExtensions": false,
     "noEmit": true,
     "esModuleInterop": true,
